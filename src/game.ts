@@ -1,0 +1,643 @@
+import * as THREE from 'three'
+import { wait } from './render/animate'
+import { BoardView, type MarkKind, worldOf } from './render/boardView'
+import { Effects } from './render/effects'
+import { renderIcons } from './render/icons'
+import { PieceLayer } from './render/pieceLayer'
+import { Stage } from './render/stage'
+import { pieceAt } from './rules/board'
+import { type Hex, hexKey, sameHex } from './rules/hex'
+import {
+  attackersAfterMove,
+  attackersOf,
+  attackersOfDeploy,
+  deployIsUnsafe,
+  moveIsUnsafe,
+} from './rules/danger'
+import { allMoves } from './rules/moves'
+import { type Piece, PIECE_NAMES, type PieceKind } from './rules/pieces'
+import { dropCanCapture, movesFromDrop } from './rules/preview'
+import { type LossReason, type Reward, Run, type RunEvent } from './rules/run'
+import { markTutorialSeen, tutorialSeen } from './tutorial/seen'
+import { type StepProgress, TUTORIAL } from './tutorial/steps'
+import { Coach } from './ui/coach'
+import { el, floatText } from './ui/dom'
+import { type DragSession, onDrag } from './ui/drag'
+import { DragAvatar } from './ui/dragAvatar'
+import { PieceLabel } from './ui/pieceLabel'
+import { HandView } from './ui/hand'
+import { Hud } from './ui/hud'
+import { showOverlay } from './ui/overlay'
+import { ShopView } from './ui/shop'
+
+type Selection = { type: 'card'; id: string } | { type: 'piece'; id: string } | undefined
+
+const LOSS_TEXT: Record<LossReason, string> = {
+  king: 'Your king fell.',
+  moves: 'Out of moves. Their king survived.',
+}
+
+export class Game {
+  private readonly stage: Stage
+  private readonly board: BoardView
+  private readonly pieces: PieceLayer
+  private readonly effects: Effects
+  private readonly hud: Hud
+  private readonly hand: HandView
+  private readonly shop: ShopView
+  private readonly icons: Record<PieceKind, string>
+  private readonly raycaster = new THREE.Raycaster()
+  private run = new Run(Date.now())
+  private selection: Selection
+  private busy = true
+  private shownScore = 0
+  private hoverKey: string | undefined
+  private readonly coach: Coach
+  private readonly label = new PieceLabel()
+  private tutorialStep: number | undefined
+  private dragging = false
+  private readonly avatar: DragAvatar
+  private progress: StepProgress = { captures: 0, deploys: 0, moves: 0 }
+
+  constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
+    this.stage = new Stage(canvas)
+    this.board = new BoardView(this.stage.scene)
+    this.pieces = new PieceLayer(this.stage.scene)
+    this.effects = new Effects(this.stage.scene)
+    this.icons = renderIcons()
+    this.hud = new Hud(ui)
+    this.avatar = new DragAvatar(ui)
+    this.hand = new HandView(
+      ui,
+      this.icons,
+      (id) => this.selectCard(id),
+      () => this.redraw(),
+      (id) => this.dragCard(id),
+    )
+    this.shop = new ShopView(this.icons)
+    this.coach = new Coach(() => this.skipTutorial())
+    this.stage.onFrame((dt, now) => {
+      this.effects.update(dt)
+      this.board.pulse(now)
+      this.pieces.idle(dt, now)
+    })
+    canvas.addEventListener('pointermove', (e) => this.onPointerMove(e))
+    canvas.addEventListener('click', (e) => this.onClick(e))
+    onDrag(canvas, (down) => this.dragPiece(down))
+    canvas.addEventListener('pointerleave', () => this.label.show(undefined, 0, 0))
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.select(undefined)
+    })
+    this.refresh()
+  }
+
+  showTitle(): void {
+    const close = showOverlay(
+      'Hex Gambit',
+      [
+        el('ul', { class: 'rules' }, [
+          el('li', {}, ['Take the enemy king before your moves run out.']),
+          el('li', {}, ['Keep your own king safe. If it falls, the run ends.']),
+          el('li', {}, ['Drop pieces from your hand for free. Every move costs 1.']),
+          el('li', {}, ['Captures score Spark x Flame. Score buys relics.']),
+        ]),
+      ],
+      [
+        ...(tutorialSeen()
+          ? [
+              {
+                label: 'How to play',
+                onClick: () => {
+                  close()
+                  void this.startTutorial()
+                },
+              },
+            ]
+          : []),
+        {
+          label: 'Start run',
+          primary: true,
+          onClick: () => {
+            close()
+            void (tutorialSeen() ? this.newRun() : this.startTutorial())
+          },
+        },
+      ],
+    )
+  }
+
+  private async startTutorial(): Promise<void> {
+    this.run = new Run(Date.now())
+    this.pieces.sync([])
+    await this.enterStep(0)
+  }
+
+  private async enterStep(index: number): Promise<void> {
+    const step = TUTORIAL[index]
+    if (!step) return this.finishTutorial()
+    this.tutorialStep = index
+    this.progress = { captures: 0, deploys: 0, moves: 0 }
+    this.busy = true
+    const before = this.run.board
+    step.setup(this.run)
+    this.shownScore = this.run.score
+    this.coach.show(index, TUTORIAL.length, step.text, step.coach)
+    this.selection = undefined
+    this.refresh()
+    if (this.run.board !== before) {
+      this.pieces.sync([])
+      await Promise.all(this.run.board.map((p, i) => this.pieces.drop(p, i * 70)))
+    }
+    this.busy = false
+    this.selection = this.firstCard() ?? this.onlyMover()
+    this.refresh()
+  }
+
+  private onlyMover(): Selection {
+    const movers = this.run.board.filter(
+      (p) => p.side === 'player' && this.run.legalMoves(p.id).length > 0,
+    )
+    const [mover] = movers
+    return movers.length === 1 && mover ? { type: 'piece', id: mover.id } : undefined
+  }
+
+  private async advanceTutorial(events: readonly RunEvent[]): Promise<void> {
+    const index = this.tutorialStep
+    const step = index === undefined ? undefined : TUTORIAL[index]
+    if (index === undefined || !step) return
+    for (const e of events) {
+      if (e.type === 'deploy')
+        this.progress = { ...this.progress, deploys: this.progress.deploys + 1 }
+      if (e.type === 'move' && e.by === 'player') {
+        const captures = this.progress.captures + (e.move.capture ? 1 : 0)
+        this.progress = { ...this.progress, captures, moves: this.progress.moves + 1 }
+      }
+    }
+    if (step.done(this.run, this.progress)) {
+      this.busy = true
+      this.refresh()
+      await wait(700)
+      await this.enterStep(index + 1)
+      return
+    }
+    const lost = events.find((e) => e.type === 'lost')
+    if (lost) {
+      this.coach.show(
+        index,
+        TUTORIAL.length,
+        `${LOSS_TEXT[lost.reason]} Try that again.`,
+        step.coach,
+      )
+      await wait(1400)
+      this.pieces.sync([])
+      await this.enterStep(index)
+    }
+  }
+
+  private finishTutorial(): void {
+    this.endTutorial()
+    const close = showOverlay(
+      'You know the basics',
+      ['Between rounds you spend embers on relics and new pieces in the shop.'],
+      [
+        {
+          label: 'Start run',
+          primary: true,
+          onClick: () => {
+            close()
+            void this.newRun()
+          },
+        },
+      ],
+    )
+  }
+
+  private skipTutorial(): void {
+    this.endTutorial()
+    void this.newRun()
+  }
+
+  private endTutorial(): void {
+    this.tutorialStep = undefined
+    this.coach.hide()
+    markTutorialSeen()
+  }
+
+  private async newRun(): Promise<void> {
+    this.run = new Run(Date.now())
+    await this.enterRound()
+  }
+
+  private async enterRound(): Promise<void> {
+    this.busy = true
+    this.shownScore = this.run.score
+    this.select(undefined)
+    this.pieces.sync([])
+    this.refresh()
+    const boss = this.run.round.boss
+    if (boss) {
+      await new Promise<void>((resolve) => {
+        const close = showOverlay(
+          boss.name,
+          [boss.text],
+          [
+            {
+              label: 'Begin',
+              primary: true,
+              onClick: () => {
+                close()
+                resolve()
+              },
+            },
+          ],
+        )
+      })
+    }
+    await Promise.all(this.run.board.map((p, i) => this.pieces.drop(p, i * 70)))
+    this.busy = false
+    this.selection = this.firstCard()
+    this.refresh()
+  }
+
+  private hexAt(event: PointerEvent | MouseEvent): Hex | undefined {
+    this.raycaster.setFromCamera(this.stage.ndc(event), this.stage.camera)
+    const hits = this.raycaster.intersectObjects(
+      [...this.pieces.pickables(), ...this.board.tiles],
+      true,
+    )
+    const first = hits[0]?.object
+    if (!first) return undefined
+    return this.pieces.hexOfObject(first) ?? (first.userData.hex as Hex | undefined)
+  }
+
+  private onPointerMove(event: PointerEvent): void {
+    this.hoverAt(this.busy ? undefined : this.hexAt(event), event)
+  }
+
+  private carryAt(event: PointerEvent): Hex | undefined {
+    this.raycaster.setFromCamera(this.stage.ndc(event), this.stage.camera)
+    return this.pieces.carryTo(this.raycaster.ray)
+  }
+
+  private dragCard(id: string): DragSession | undefined {
+    const card = this.run.hand.find((c) => c.id === id)
+    if (this.busy || this.run.phase !== 'round' || !card) return
+    this.select({ type: 'card', id })
+    this.pieces.carryNew(card.kind)
+    this.dragging = true
+    const follow = (e: PointerEvent): Hex | undefined => {
+      const at = this.carryAt(e)
+      this.pieces.showCarry(at !== undefined)
+      if (at) this.avatar.hide()
+      else this.avatar.show(this.icons[card.kind], e.clientX, e.clientY)
+      return at
+    }
+    return {
+      move: (e) => {
+        this.hoverAt(follow(e), e)
+        this.stage.canvas.style.cursor = 'grabbing'
+      },
+      end: (e) => {
+        const at = follow(e)
+        this.avatar.hide()
+        this.dragging = false
+        const placed = at !== undefined && this.run.deployCells().some((h) => sameHex(h, at))
+        this.pieces.endCarry(placed ? 'place' : 'cancel')
+        if (placed) {
+          void this.act(() => this.run.deploy(id, at))
+          return
+        }
+        this.hoverAt(undefined, e)
+      },
+    }
+  }
+
+  private dragPiece(down: PointerEvent): DragSession | undefined {
+    if (this.busy || this.run.phase !== 'round') return
+    const from = this.hexAt(down)
+    const own = from && pieceAt(this.run.board, from)
+    if (own?.side !== 'player' || this.run.legalMoves(own.id).length === 0) return
+    this.select({ type: 'piece', id: own.id })
+    this.pieces.carryPiece(own.id)
+    this.dragging = true
+    const legal = (at: Hex | undefined) =>
+      at !== undefined && this.run.legalMoves(own.id).some((m) => sameHex(m.to, at))
+    return {
+      move: (e) => {
+        const over = this.carryAt(e)
+        this.hoverAt(over, e)
+        this.pieces.showGhost(legal(over) ? own.kind : undefined, over)
+        this.stage.canvas.style.cursor = 'grabbing'
+      },
+      end: (e) => {
+        const over = this.carryAt(e)
+        this.dragging = false
+        this.pieces.showGhost(undefined, undefined)
+        const placed = over !== undefined && legal(over)
+        this.pieces.endCarry(placed ? 'place' : 'cancel')
+        if (placed) {
+          void this.act(() => this.run.move(own.id, over))
+          return
+        }
+        this.hoverAt(undefined, e)
+      },
+    }
+  }
+
+  private hoverAt(at: Hex | undefined, event: PointerEvent): void {
+    this.board.hover(at)
+    const capture = at ? this.captureAt(at) : false
+    this.label.show(
+      at ? pieceAt(this.run.board, at) : undefined,
+      event.clientX,
+      event.clientY,
+      capture,
+    )
+    this.stage.canvas.style.cursor = at && this.isActionable(at) ? 'pointer' : 'default'
+    this.board.setCursor(!this.dragging && at && this.isTarget(at) ? at : undefined, 2.6)
+    const key = at ? hexKey(at) : undefined
+    if (key === this.hoverKey) return
+    this.hoverKey = key
+    this.board.showThreats(
+      (at ? this.attackersAt(at) : []).map((p) => p.at),
+      at,
+    )
+    this.showDropPreview(at)
+  }
+
+  private showDropPreview(at: Hex | undefined): void {
+    const card = this.selectedCard()
+    const valid = at && card && !this.busy && this.run.deployCells().some((h) => sameHex(h, at))
+    if (!valid) {
+      this.pieces.showGhost(undefined, undefined)
+      this.board.setPreview([])
+      return
+    }
+    this.pieces.showGhost(card.kind, at)
+    this.board.setPreview(
+      movesFromDrop(this.run.board, card.kind, at).map((m) => ({
+        at: m.to,
+        kind: m.capture ? 'capture' : 'move',
+      })),
+    )
+  }
+
+  private selectedCard() {
+    const sel = this.selection
+    return sel?.type === 'card' ? this.run.hand.find((c) => c.id === sel.id) : undefined
+  }
+
+  private attackersAt(at: Hex): Piece[] {
+    if (this.busy || this.run.phase !== 'round') return []
+    const board = this.run.board
+    const sel = this.selection
+    if (sel?.type === 'piece') {
+      const move = this.run.legalMoves(sel.id).find((m) => sameHex(m.to, at))
+      if (move) return attackersAfterMove(board, move)
+    }
+    if (sel?.type === 'card' && this.run.deployCells().some((h) => sameHex(h, at))) {
+      return attackersOfDeploy(board, at)
+    }
+    const own = pieceAt(board, at)
+    return own?.side === 'player' ? attackersOf(board, own) : []
+  }
+
+  private captureAt(at: Hex): boolean {
+    const sel = this.selection
+    if (sel?.type !== 'piece') return false
+    return this.run.legalMoves(sel.id).some((m) => m.capture && sameHex(m.to, at))
+  }
+
+  private isTarget(at: Hex): boolean {
+    const sel = this.selection
+    if (sel?.type === 'card') return this.run.deployCells().some((h) => sameHex(h, at))
+    if (sel?.type === 'piece') return this.run.legalMoves(sel.id).some((m) => sameHex(m.to, at))
+    return false
+  }
+
+  private isActionable(at: Hex): boolean {
+    return pieceAt(this.run.board, at)?.side === 'player' || this.isTarget(at)
+  }
+
+  private onClick(event: MouseEvent): void {
+    if (this.busy || this.run.phase !== 'round') return
+    const at = this.hexAt(event)
+    if (!at) {
+      this.select(undefined)
+      return
+    }
+    const sel = this.selection
+    if (sel?.type === 'card' && this.run.deployCells().some((h) => sameHex(h, at))) {
+      void this.act(() => this.run.deploy(sel.id, at))
+      return
+    }
+    if (sel?.type === 'piece' && this.run.legalMoves(sel.id).some((m) => sameHex(m.to, at))) {
+      void this.act(() => this.run.move(sel.id, at))
+      return
+    }
+    const own = pieceAt(this.run.board, at)
+    if (own?.side === 'player' && !(sel?.type === 'piece' && sel.id === own.id)) {
+      this.select({ type: 'piece', id: own.id })
+      return
+    }
+    this.select(undefined)
+  }
+
+  private selectCard(id: string): void {
+    if (this.busy) return
+    const same = this.selection?.type === 'card' && this.selection.id === id
+    this.select(same ? undefined : { type: 'card', id })
+  }
+
+  private redraw(): void {
+    if (this.busy || !this.run.redraw()) return
+    this.select(this.firstCard())
+  }
+
+  private select(selection: Selection): void {
+    this.selection = selection
+    this.refresh()
+  }
+
+  private async act(action: () => RunEvent[]): Promise<void> {
+    const scoreBefore = this.run.score
+    const events = action()
+    if (events.length === 0) return
+    this.busy = true
+    this.selection = undefined
+    this.refresh()
+    await this.play(events, scoreBefore)
+    this.shownScore = this.run.score
+    this.pieces.sync(this.run.board)
+    this.busy = this.run.phase !== 'round'
+    this.selection = this.nextSelection(events)
+    this.refresh()
+    if (this.tutorialStep !== undefined) await this.advanceTutorial(events)
+  }
+
+  private firstCard(): Selection {
+    const card = this.run.hand[0]
+    return card ? { type: 'card', id: card.id } : undefined
+  }
+
+  private nextSelection(events: readonly RunEvent[]): Selection {
+    if (this.run.phase !== 'round') return undefined
+    const placed = events.some((e) => e.type === 'deploy')
+    const onBoard = this.run.board.some((p) => p.side === 'player')
+    if (placed || !onBoard) return this.firstCard()
+    return undefined
+  }
+
+  private async play(events: readonly RunEvent[], scoreBefore: number): Promise<void> {
+    let shown = scoreBefore
+    const endings = new Set(['roundWon', 'lost', 'won'])
+    for (const event of events) {
+      if (this.tutorialStep !== undefined && endings.has(event.type)) continue
+      switch (event.type) {
+        case 'deploy':
+          await this.pieces.drop(event.piece)
+          this.effects.burst(worldOf(event.piece.at), 8, 0.4)
+          break
+        case 'move': {
+          const { move } = event
+          if (event.by === 'enemy') await wait(220)
+          await this.pieces.hop(move.piece.id, move.to, move.piece.kind === 'knight' ? 2.4 : 0.8)
+          const spot = worldOf(move.to)
+          if (move.capture) {
+            void this.pieces.pop(move.capture.id)
+            const big = event.by === 'player'
+            this.effects.burst(spot, big ? 30 : 14, big ? 1 + (event.score?.total ?? 0) / 400 : 0.6)
+            this.stage.kick(big ? Math.min(0.8, 0.25 + (event.score?.total ?? 0) / 600) : 0.2)
+          }
+          if (event.promoted) {
+            await this.pieces.promote({ ...move.piece, at: move.to, kind: 'queen' })
+          }
+          const screen = this.stage.toScreen(spot.setY(1.6))
+          if (event.score) {
+            floatText(screen.x, screen.y, `+${event.score.total}`, 'big')
+            await this.hud.tallyLines(event.score.lines)
+            shown += event.score.total
+            await this.hud.countTo(shown)
+          } else if (event.by === 'enemy' && move.capture) {
+            floatText(screen.x, screen.y, `Lost ${PIECE_NAMES[move.capture.kind]}`, 'small')
+          }
+          break
+        }
+        case 'roundWon':
+          await wait(300)
+          this.showReward(event.reward)
+          break
+        case 'lost':
+          await wait(300)
+          this.showEnd('Run over', LOSS_TEXT[event.reason])
+          break
+        case 'won':
+          await wait(300)
+          this.effects.burst(new THREE.Vector3(0, 0, 0), 80, 2)
+          this.showEnd('Watch cleared', `You beat ${this.run.round.name}.`)
+          break
+      }
+    }
+  }
+
+  private showReward(reward: Reward): void {
+    const row = (label: string, value: number) =>
+      el('div', { class: 'row' }, [el('span', {}, [label]), el('b', {}, [`+${value}`])])
+    const close = showOverlay(
+      'Round cleared',
+      [
+        row('Reward', reward.base),
+        row(`Score ${this.run.score}`, reward.loot),
+        row('Moves left', reward.movesLeft),
+        row('Interest', reward.interest),
+        el('div', { class: 'embers-big' }, [`+${reward.total} embers`]),
+      ],
+      [
+        {
+          label: 'Shop',
+          primary: true,
+          onClick: () => {
+            close()
+            this.openShop()
+          },
+        },
+      ],
+    )
+  }
+
+  private openShop(): void {
+    this.refresh()
+    this.shop.show(this.run, {
+      onBuy: (id) => {
+        if (this.run.buy(id)) this.openShop()
+      },
+      onReroll: () => {
+        if (this.run.reroll()) this.openShop()
+      },
+      onLeave: () => {
+        this.shop.hide()
+        this.run.leaveShop()
+        void this.enterRound()
+      },
+    })
+  }
+
+  private showEnd(title: string, text: string): void {
+    const close = showOverlay(
+      title,
+      [text],
+      [
+        {
+          label: 'New run',
+          primary: true,
+          onClick: () => {
+            close()
+            void this.newRun()
+          },
+        },
+      ],
+    )
+  }
+
+  private refresh(): void {
+    this.hoverKey = undefined
+    this.board.setCursor(undefined, 0)
+    this.board.showThreats([], undefined)
+    this.showDropPreview(undefined)
+    this.hud.update(this.run, this.shownScore)
+    const sel = this.selection
+    this.hand.update(this.run, sel?.type === 'card' ? sel.id : undefined, this.busy)
+    const marks: { at: Hex; kind: MarkKind }[] = []
+    if (this.run.phase === 'round' && !this.busy) {
+      for (const m of allMoves(this.run.board, 'enemy')) {
+        if (m.capture) marks.push({ at: m.capture.at, kind: 'threat' })
+      }
+      if (!sel) {
+        for (const p of this.run.board) {
+          if (p.side === 'player' && this.run.legalMoves(p.id).length > 0) {
+            marks.push({ at: p.at, kind: 'ready' })
+          }
+        }
+      }
+      if (sel?.type === 'card') {
+        const card = this.selectedCard()
+        for (const at of this.run.deployCells()) {
+          marks.push({ at, kind: 'deploy' })
+          if (card && dropCanCapture(this.run.board, card.kind, at))
+            marks.push({ at, kind: 'strong' })
+          if (deployIsUnsafe(this.run.board, at)) marks.push({ at, kind: 'danger' })
+        }
+      }
+      if (sel?.type === 'piece') {
+        const piece = this.run.board.find((p) => p.id === sel.id)
+        if (piece) marks.push({ at: piece.at, kind: 'select' })
+        for (const m of this.run.legalMoves(sel.id)) {
+          if (m.capture) marks.push({ at: m.to, kind: 'capture' })
+          const unsafe = moveIsUnsafe(this.run.board, m)
+          marks.push({ at: m.to, kind: unsafe ? 'danger' : 'move' })
+        }
+      }
+    }
+    this.board.setMarks(marks)
+  }
+}

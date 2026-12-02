@@ -1,0 +1,326 @@
+import { type Board, pieceAt } from './board'
+import { type Brain, enemyChoice } from './enemy'
+import { ALL_CELLS, type Hex, row, sameHex } from './hex'
+import { applyMove, type Move, movesFor } from './moves'
+import type { Piece, PieceKind, Side } from './pieces'
+import { createRng, pick, type Rng, shuffle } from './random'
+import { RELICS } from './relics'
+import {
+  ENEMY_ZONE_ROW,
+  HAND_SIZE,
+  MAX_RELICS,
+  PLAYER_KING_AT,
+  PLAYER_ZONE_ROW,
+  REDRAWS,
+  ROUNDS,
+  type RoundSpec,
+  SCORE_PER_EMBER,
+  STARTING_DECK,
+} from './rounds'
+import { type ScoreResult, scoreMove } from './score'
+
+export type Phase = 'round' | 'shop' | 'lost' | 'won'
+
+export type LossReason = 'king' | 'moves'
+
+export type Card = { readonly id: string; readonly kind: PieceKind }
+
+export type Offer =
+  | { readonly id: string; readonly type: 'relic'; readonly relicId: string; readonly cost: number }
+  | { readonly id: string; readonly type: 'piece'; readonly kind: PieceKind; readonly cost: number }
+
+export type Reward = {
+  readonly base: number
+  readonly loot: number
+  readonly movesLeft: number
+  readonly interest: number
+  readonly total: number
+}
+
+export type RunEvent =
+  | { readonly type: 'deploy'; readonly piece: Piece }
+  | {
+      readonly type: 'move'
+      readonly by: Side
+      readonly move: Move
+      readonly promoted: boolean
+      readonly score?: ScoreResult
+    }
+  | { readonly type: 'roundWon'; readonly reward: Reward }
+  | { readonly type: 'lost'; readonly reason: LossReason }
+  | { readonly type: 'won' }
+
+export const PIECE_COST: Record<PieceKind, number> = {
+  pawn: 2,
+  knight: 4,
+  bishop: 4,
+  rook: 6,
+  queen: 9,
+  king: 12,
+}
+
+const SHOP_PIECES: readonly PieceKind[] = ['pawn', 'knight', 'bishop', 'rook', 'queen']
+const SHOP_SLOTS = 3
+const BASE_REROLL = 2
+
+export class Run {
+  phase: Phase = 'round'
+  roundIndex = 0
+  embers = 4
+  deck: Card[]
+  drawPile: Card[] = []
+  hand: Card[] = []
+  board: Board = []
+  movesLeft = 0
+  redrawsLeft = 0
+  score = 0
+  streak = 0
+  relics: string[] = []
+  offers: Offer[] = []
+  rerollCost = BASE_REROLL
+  lastReward: Reward | undefined
+  label: string | undefined
+  enemyReplies = true
+  brain: Brain
+  deployFilter: ((at: Hex) => boolean) | undefined
+  moveFilter: ((move: Move) => boolean) | undefined
+  private readonly rng: Rng
+  private nextId = 0
+
+  constructor(seed: number) {
+    this.rng = createRng(seed)
+    this.deck = STARTING_DECK.map((kind) => this.card(kind))
+    this.brain = this.round.brain
+    this.startRound()
+  }
+
+  get round(): RoundSpec {
+    const spec = ROUNDS[this.roundIndex]
+    if (!spec) throw new Error(`no round ${this.roundIndex}`)
+    return spec
+  }
+
+  get isLastRound(): boolean {
+    return this.roundIndex === ROUNDS.length - 1
+  }
+
+  startRound(): void {
+    const spec = this.round
+    this.phase = 'round'
+    this.score = 0
+    this.streak = 0
+    this.movesLeft = spec.moves
+    this.brain = spec.brain
+    this.redrawsLeft = REDRAWS
+    this.board = [
+      {
+        id: `king-${this.roundIndex}`,
+        kind: 'king',
+        side: 'player',
+        at: PLAYER_KING_AT,
+        moved: false,
+      },
+    ]
+    this.drawPile = shuffle(this.rng, this.deck)
+    this.hand = []
+    this.draw()
+    this.spawnEnemies()
+  }
+
+  zoneCells(): Hex[] {
+    return ALL_CELLS.filter((h) => row(h) >= PLAYER_ZONE_ROW && !pieceAt(this.board, h))
+  }
+
+  deployCells(): Hex[] {
+    const filter = this.deployFilter
+    return filter ? this.zoneCells().filter(filter) : this.zoneCells()
+  }
+
+  deploy(cardId: string, at: Hex): RunEvent[] {
+    const card = this.hand.find((c) => c.id === cardId)
+    if (this.phase !== 'round' || !card) return []
+    if (!this.deployCells().some((h) => sameHex(h, at))) return []
+    const piece: Piece = { id: card.id, kind: card.kind, side: 'player', at, moved: false }
+    this.hand = this.hand.filter((c) => c.id !== cardId)
+    this.board = [...this.board, piece]
+    return [{ type: 'deploy', piece }]
+  }
+
+  legalMoves(pieceId: string): Move[] {
+    const piece = this.board.find((p) => p.id === pieceId && p.side === 'player')
+    if (this.phase !== 'round' || !piece) return []
+    const moves = movesFor(this.board, piece)
+    return this.moveFilter ? moves.filter(this.moveFilter) : moves
+  }
+
+  move(pieceId: string, to: Hex): RunEvent[] {
+    const move = this.legalMoves(pieceId).find((m) => sameHex(m.to, to))
+    if (!move) return []
+    const events: RunEvent[] = []
+    const applied = applyMove(this.board, move)
+    const score = scoreMove({
+      move,
+      mover: applied.moved,
+      boardAfter: applied.board,
+      streak: this.streak,
+      isLastMove: this.movesLeft === 1,
+      relics: this.relics,
+      coldTile: this.round.boss?.coldTile,
+    })
+    this.board = applied.board
+    this.streak = move.capture ? this.streak + 1 : 0
+    this.score += score.total
+    this.movesLeft -= 1
+    events.push({
+      type: 'move',
+      by: 'player',
+      move,
+      promoted: applied.promoted,
+      score: move.capture ? score : undefined,
+    })
+
+    if (move.capture?.kind === 'king') return [...events, this.finishRound()]
+
+    if (this.enemyReplies) {
+      const reply = enemyChoice(this.board, this.rng, this.brain)
+      if (reply) {
+        const answered = applyMove(this.board, reply)
+        this.board = answered.board
+        events.push({ type: 'move', by: 'enemy', move: reply, promoted: answered.promoted })
+        if (reply.capture?.kind === 'king') return [...events, this.lose('king')]
+      }
+    }
+
+    if (!this.canAct()) events.push(this.lose('moves'))
+    return events
+  }
+
+  redraw(): boolean {
+    if (this.phase !== 'round' || this.redrawsLeft === 0 || this.drawPile.length === 0) return false
+    this.redrawsLeft -= 1
+    this.hand = []
+    this.draw()
+    return true
+  }
+
+  canAct(): boolean {
+    if (this.phase !== 'round' || this.movesLeft === 0) return false
+    const hasMove = this.board.some(
+      (p) => p.side === 'player' && movesFor(this.board, p).length > 0,
+    )
+    const canDeploy = this.hand.length > 0 && this.deployCells().length > 0
+    const canRedraw = this.redrawsLeft > 0 && this.drawPile.length > 0
+    return hasMove || canDeploy || canRedraw
+  }
+
+  buy(offerId: string): boolean {
+    const offer = this.offers.find((o) => o.id === offerId)
+    if (this.phase !== 'shop' || !offer || offer.cost > this.embers) return false
+    if (offer.type === 'relic') {
+      if (this.relics.length >= MAX_RELICS) return false
+      this.relics = [...this.relics, offer.relicId]
+    } else {
+      this.deck = [...this.deck, this.card(offer.kind)]
+    }
+    this.embers -= offer.cost
+    this.offers = this.offers.filter((o) => o.id !== offerId)
+    return true
+  }
+
+  reroll(): boolean {
+    if (this.phase !== 'shop' || this.embers < this.rerollCost) return false
+    this.embers -= this.rerollCost
+    this.rerollCost += 1
+    this.offers = this.rollOffers()
+    return true
+  }
+
+  leaveShop(): void {
+    if (this.phase !== 'shop') return
+    this.roundIndex += 1
+    this.startRound()
+  }
+
+  private lose(reason: LossReason): RunEvent {
+    this.phase = 'lost'
+    return { type: 'lost', reason }
+  }
+
+  private finishRound(): RunEvent {
+    const interest = Math.min(3, Math.floor(this.embers / 5))
+    const base = this.round.reward
+    const loot = Math.floor(this.score / SCORE_PER_EMBER)
+    const reward: Reward = {
+      base,
+      loot,
+      movesLeft: this.movesLeft,
+      interest,
+      total: base + loot + this.movesLeft + interest,
+    }
+    this.embers += reward.total
+    this.lastReward = reward
+    if (this.isLastRound) {
+      this.phase = 'won'
+      return { type: 'won' }
+    }
+    this.phase = 'shop'
+    this.rerollCost = BASE_REROLL
+    this.offers = this.rollOffers()
+    return { type: 'roundWon', reward }
+  }
+
+  private rollOffers(): Offer[] {
+    const offers: Offer[] = []
+    const relicPool = () =>
+      RELICS.filter(
+        (r) =>
+          !this.relics.includes(r.id) &&
+          !offers.some((o) => o.type === 'relic' && o.relicId === r.id),
+      )
+    for (let i = 0; i < SHOP_SLOTS; i++) {
+      const pool = relicPool()
+      const id = `offer-${this.nextId++}`
+      if (pool.length > 0 && this.rng() < 0.6) {
+        const relic = pick(this.rng, pool)
+        offers.push({ id, type: 'relic', relicId: relic.id, cost: relic.cost })
+      } else {
+        const kind = pick(this.rng, SHOP_PIECES)
+        offers.push({ id, type: 'piece', kind, cost: PIECE_COST[kind] })
+      }
+    }
+    return offers
+  }
+
+  private draw(): void {
+    const room = HAND_SIZE - this.hand.length
+    this.hand = [...this.hand, ...this.drawPile.slice(0, room)]
+    this.drawPile = this.drawPile.slice(room)
+  }
+
+  private spawnEnemies(): void {
+    const free = shuffle(
+      this.rng,
+      ALL_CELLS.filter((h) => row(h) <= ENEMY_ZONE_ROW && !pieceAt(this.board, h)),
+    ).sort((a, b) => row(a) - row(b))
+    const back = free.slice(0, 6)
+    const rest = shuffle(this.rng, free.slice(6))
+    const front = [...rest].sort((a, b) => row(b) - row(a))
+    const poolFor = (kind: PieceKind) => {
+      if (kind === 'king') return back
+      if (kind === 'pawn') return front
+      return rest
+    }
+    const pieces: Piece[] = []
+    for (const kind of this.round.enemies) {
+      const pool = poolFor(kind)
+      const at = pool.find((h) => !pieces.some((p) => sameHex(p.at, h)))
+      if (!at) continue
+      pieces.push({ id: `e${this.nextId++}`, kind, side: 'enemy', at, moved: true })
+    }
+    this.board = [...this.board, ...pieces]
+  }
+
+  private card(kind: PieceKind): Card {
+    return { id: `p${this.nextId++}`, kind }
+  }
+}
