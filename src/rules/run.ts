@@ -1,5 +1,5 @@
 import { type Board, pieceAt } from './board'
-import { dropKeepsKingSafe, hasSafeMove, inCheck, safeMoves } from './check'
+import { dropKeepsKingSafe, inCheck, safeMoves } from './check'
 import { type Brain, enemyChoice } from './enemy'
 import { ALL_CELLS, type Hex, row, sameHex } from './hex'
 import { applyMove, type Move } from './moves'
@@ -51,6 +51,7 @@ export type RunEvent =
   | { readonly type: 'roundWon'; readonly reward: Reward }
   | { readonly type: 'lost'; readonly reason: LossReason }
   | { readonly type: 'won' }
+  | { readonly type: 'pass' }
 
 export const PIECE_COST: Record<PieceKind, number> = {
   pawn: 2,
@@ -76,6 +77,7 @@ export class Run {
   movesLeft = 0
   redrawsLeft = 0
   deployedThisTurn = false
+  waiting: readonly string[] = []
   score = 0
   streak = 0
   relics: string[] = []
@@ -142,6 +144,11 @@ export class Run {
     return this.label ? 0 : (this.round.boss?.dropCost ?? 0)
   }
 
+  // A round that charges for drops already charged for this turn.
+  get passCost(): number {
+    return this.dropCost > 0 ? 0 : 1
+  }
+
   get isLastRound(): boolean {
     return this.roundIndex === ROUNDS.length - 1
   }
@@ -157,6 +164,7 @@ export class Run {
     this.brain = spec.brain
     this.redrawsLeft = REDRAWS
     this.deployedThisTurn = false
+    this.waiting = []
     this.board = [
       {
         id: `king-${this.roundIndex}`,
@@ -191,12 +199,13 @@ export class Run {
     this.hand = this.hand.filter((c) => c.id !== cardId)
     this.board = [...this.board, piece]
     this.deployedThisTurn = true
+    if (this.enemyReplies) this.waiting = [...this.waiting, piece.id]
     return [{ type: 'deploy', piece }, ...this.stuck()]
   }
 
   legalMoves(pieceId: string): Move[] {
     const piece = this.board.find((p) => p.id === pieceId && p.side === 'player')
-    if (this.phase !== 'round' || !piece) return []
+    if (this.phase !== 'round' || !piece || this.waiting.includes(piece.id)) return []
     const moves = safeMoves(this.board, piece)
     return this.moveFilter ? moves.filter(this.moveFilter) : moves
   }
@@ -217,6 +226,7 @@ export class Run {
     })
     this.board = applied.board
     this.deployedThisTurn = false
+    this.waiting = []
     this.streak = move.capture ? this.streak + 1 : 0
     this.score += score.total
     this.movesLeft -= 1
@@ -229,18 +239,36 @@ export class Run {
     })
 
     if (move.capture?.kind === 'king') return [...events, this.finishRound()]
+    return [...events, ...this.enemyReply()]
+  }
 
-    if (this.enemyReplies) {
-      const reply = enemyChoice(this.board, this.rng, this.brain)
-      if (reply) {
-        const answered = applyMove(this.board, reply)
-        this.board = answered.board
-        events.push({ type: 'move', by: 'enemy', move: reply, promoted: answered.promoted })
-        if (reply.capture?.kind === 'king') return [...events, this.lose('king')]
-      }
-    }
+  canEndTurn(): boolean {
+    return (
+      this.phase === 'round' &&
+      this.enemyReplies &&
+      this.deployedThisTurn &&
+      this.movesLeft > 0 &&
+      !inCheck(this.board, 'player')
+    )
+  }
 
-    return [...events, ...this.stuck()]
+  endTurn(): RunEvent[] {
+    if (!this.canEndTurn()) return []
+    this.deployedThisTurn = false
+    this.waiting = []
+    this.streak = 0
+    this.movesLeft -= this.passCost
+    return [{ type: 'pass' }, ...this.enemyReply()]
+  }
+
+  private enemyReply(): RunEvent[] {
+    const reply = this.enemyReplies ? enemyChoice(this.board, this.rng, this.brain) : undefined
+    if (!reply) return this.stuck()
+    const answered = applyMove(this.board, reply)
+    this.board = answered.board
+    const event: RunEvent = { type: 'move', by: 'enemy', move: reply, promoted: answered.promoted }
+    if (reply.capture?.kind === 'king') return [event, this.lose('king')]
+    return [event, ...this.stuck()]
   }
 
   canRedraw(): boolean {
@@ -262,7 +290,9 @@ export class Run {
 
   canAct(): boolean {
     if (this.phase !== 'round' || this.movesLeft === 0) return false
-    if (hasSafeMove(this.board, 'player')) return true
+    if (this.canEndTurn()) return true
+    const ready = this.board.filter((p) => p.side === 'player' && !this.waiting.includes(p.id))
+    if (ready.some((p) => safeMoves(this.board, p).length > 0)) return true
     const checked = inCheck(this.board, 'player')
     const cells = this.deployCells().filter(
       (at) => !checked || dropKeepsKingSafe(this.board, 'player', at),

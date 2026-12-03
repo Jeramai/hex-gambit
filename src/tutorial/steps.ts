@@ -46,6 +46,7 @@ const stage = (run: Run, scene: Scene): void => {
   run.streak = 0
   run.score = 0
   run.enemyReplies = scene.enemyReplies ?? false
+  run.waiting = []
   run.brain = GREEDY
   run.movesLeft = scene.moves ?? 9
   run.deployFilter = undefined
@@ -118,7 +119,7 @@ export const TUTORIAL: readonly TutorialStep[] = [
     done: (_run, p) => p.captures >= 1,
   },
   {
-    text: 'A real round. Take their king in 4 moves. Keep yours safe: enemies fight back now.',
+    text: 'A real round. Enemies fight back now. A piece you drop waits one turn, so drop it and press End turn. Take their king in 5 moves.',
     coach: 'target',
     setup: (run) => {
       stage(run, {
@@ -132,7 +133,7 @@ export const TUTORIAL: readonly TutorialStep[] = [
           enemy('pawn', 3, -2),
         ],
         hand: ['rook', 'bishop', 'knight', 'pawn', 'pawn'],
-        moves: 4,
+        moves: 5,
         enemyReplies: true,
       })
     },

@@ -544,6 +544,10 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
   background: var(--jade);
 }
 
+.btn.end-turn {
+  background: var(--primary);
+}
+
 .btn.duel {
   background: var(--azure);
   color: var(--ink);
@@ -979,7 +983,8 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
     font-size: 12px;
   }
 
-  .btn.redraw {
+  .btn.redraw,
+  .btn.end-turn {
     font-size: 14px;
     padding: 6px 8px;
   }

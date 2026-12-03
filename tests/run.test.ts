@@ -32,8 +32,7 @@ describe('Run', () => {
     const card = run.hand.find((c) => c.kind === 'pawn') ?? must(run.hand[0])
     run.deploy(card.id, must(run.deployCells()[0]))
     expect(run.redraw()).toBe(false)
-    const move = must(run.legalMoves(card.id)[0])
-    run.move(card.id, move.to)
+    run.endTurn()
     expect(run.redraw()).toBe(run.phase === 'round')
   })
 
@@ -41,10 +40,90 @@ describe('Run', () => {
     const run = new Run(3)
     const card = run.hand.find((c) => c.kind === 'pawn') ?? must(run.hand[0])
     run.deploy(card.id, must(run.deployCells()[0]))
+    run.endTurn()
     const move = must(run.legalMoves(card.id)[0])
     const events = run.move(card.id, move.to)
-    expect(run.movesLeft).toBe(must(ROUNDS[0]).moves - 1)
+    expect(run.movesLeft).toBe(must(ROUNDS[0]).moves - 2)
     expect(events[0]?.type).toBe('move')
+  })
+
+  it('keeps a dropped piece waiting until the next turn', () => {
+    const run = new Run(3)
+    const card = must(run.hand[0])
+    run.deploy(card.id, must(run.deployCells()[0]))
+    expect(run.waiting).toEqual([card.id])
+    expect(run.legalMoves(card.id)).toEqual([])
+    run.endTurn()
+    expect(run.waiting).toEqual([])
+    expect(run.legalMoves(card.id).length).toBeGreaterThan(0)
+  })
+
+  it('lets a dropped piece move at once when the enemy does not reply', () => {
+    const run = new Run(3)
+    run.enemyReplies = false
+    const card = must(run.hand[0])
+    run.deploy(card.id, must(run.deployCells()[0]))
+    expect(run.legalMoves(card.id).length).toBeGreaterThan(0)
+  })
+
+  it('ends the turn without a move for one move and lets the enemy answer', () => {
+    const run = new Run(3)
+    const card = must(run.hand[0])
+    run.deploy(card.id, must(run.deployCells()[0]))
+    const before = run.board.filter((p) => p.side === 'enemy').map((p) => `${p.at.q},${p.at.r}`)
+    const events = run.endTurn()
+    expect(events[0]).toEqual({ type: 'pass' })
+    expect(events[1]).toMatchObject({ type: 'move', by: 'enemy' })
+    expect(run.movesLeft).toBe(must(ROUNDS[0]).moves - 1)
+    const after = run.board.filter((p) => p.side === 'enemy').map((p) => `${p.at.q},${p.at.r}`)
+    expect(after).not.toEqual(before)
+    expect(run.canRedraw()).toBe(true)
+  })
+
+  it('ends the turn for free on a round where drops already cost a move', () => {
+    const run = new Run(3)
+    run.roundIndex = ROUNDS.findIndex((r) => (r.boss?.dropCost ?? 0) > 0)
+    run.startRound()
+    const start = run.movesLeft
+    run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
+    run.endTurn()
+    expect(run.movesLeft).toBe(start - 1)
+  })
+
+  it('does not end the turn before a drop in that turn', () => {
+    const run = new Run(3)
+    expect(run.canEndTurn()).toBe(false)
+    expect(run.endTurn()).toEqual([])
+    run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
+    expect(run.canEndTurn()).toBe(true)
+  })
+
+  it('does not end the turn while the king is in check', () => {
+    const run = new Run(8)
+    const myKing = must(run.board.find((p) => p.side === 'player' && p.kind === 'king'))
+    run.board = [
+      ...run.board,
+      {
+        id: 'er',
+        kind: 'rook',
+        side: 'enemy',
+        at: { q: myKing.at.q, r: myKing.at.r - 3 },
+        moved: true,
+      },
+    ]
+    const aside = must(run.deployCells().find((h) => h.q !== myKing.at.q))
+    run.deploy(must(run.hand[0]).id, aside)
+    expect(run.deployedThisTurn).toBe(true)
+    expect(run.canEndTurn()).toBe(false)
+    expect(run.endTurn()).toEqual([])
+    expect(run.movesLeft).toBe(must(ROUNDS[0]).moves)
+  })
+
+  it('loses when the last move is spent on ending the turn', () => {
+    const run = new Run(5)
+    run.movesLeft = 1
+    run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
+    expect(run.endTurn().at(-1)).toEqual({ type: 'lost', reason: 'moves' })
   })
 
   it('opens the shop after taking the king, pays score as embers, and buys', () => {
@@ -84,6 +163,7 @@ describe('Run', () => {
     run.score = 100_000
     const card = must(run.hand[0])
     run.deploy(card.id, must(run.deployCells()[0]))
+    run.endTurn()
     const move = must(run.legalMoves(card.id).find((m) => !m.capture))
     run.move(card.id, move.to)
     expect(run.phase).toBe('round')
@@ -110,10 +190,9 @@ describe('Run', () => {
   it('loses when moves run out before the king falls', () => {
     const run = new Run(5)
     run.movesLeft = 1
-    const card = must(run.hand[0])
-    run.deploy(card.id, must(run.deployCells()[0]))
-    const move = must(run.legalMoves(card.id).find((m) => !m.capture))
-    const events = run.move(card.id, move.to)
+    const king = must(run.board.find((p) => p.side === 'player' && p.kind === 'king'))
+    const move = must(run.legalMoves(king.id).find((m) => !m.capture))
+    const events = run.move(king.id, move.to)
     expect(events.at(-1)).toEqual({ type: 'lost', reason: 'moves' })
   })
 })

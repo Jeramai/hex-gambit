@@ -30,6 +30,7 @@ export class PieceLayer {
   private readonly grip = new THREE.Vector3()
   private alarmId: string | undefined
   private faded = new Set<string>()
+  private resting = new Set<string>()
   private readonly box = new THREE.Box3()
   private readonly corner = new THREE.Vector3()
 
@@ -224,9 +225,27 @@ export class PieceLayer {
         if (this.covers(entry.object, spot, camera)) next.add(id)
       }
     }
-    for (const id of this.faded) if (!next.has(id)) this.setFaded(id, false)
-    for (const id of next) if (!this.faded.has(id)) this.setFaded(id, true)
+    const changed = [
+      ...[...this.faded].filter((id) => !next.has(id)),
+      ...[...next].filter((id) => !this.faded.has(id)),
+    ]
     this.faded = next
+    for (const id of changed) this.look(id)
+  }
+
+  rest(ids: readonly string[]): void {
+    const next = new Set(ids)
+    const changed = [
+      ...[...this.resting].filter((id) => !next.has(id)),
+      ...ids.filter((id) => !this.resting.has(id)),
+    ]
+    this.resting = next
+    for (const id of changed) this.look(id)
+  }
+
+  private look(id: string): void {
+    if (this.faded.has(id)) this.setOpacity(id, 0.25)
+    else this.setOpacity(id, this.resting.has(id) ? 0.55 : 1)
   }
 
   private covers(object: THREE.Object3D, spot: THREE.Vector3, camera: THREE.Camera): boolean {
@@ -248,18 +267,20 @@ export class PieceLayer {
     return spot.x >= left && spot.x <= right && spot.y >= bottom && spot.y <= top
   }
 
-  private setFaded(id: string, faded: boolean): void {
+  private setOpacity(id: string, opacity: number): void {
     this.entries.get(id)?.object.traverse((node) => {
       if (!(node instanceof THREE.Mesh)) return
       const solid = node.userData.solid as THREE.Material | undefined
-      if (faded && !solid) {
-        const material = (node.material as THREE.Material).clone()
+      if (opacity < 1) {
+        if (!solid) {
+          node.userData.solid = node.material
+          node.material = (node.material as THREE.Material).clone()
+        }
+        const material = node.material as THREE.Material
         material.transparent = true
-        material.opacity = 0.25
+        material.opacity = opacity
         material.depthWrite = false
-        node.userData.solid = node.material
-        node.material = material
-      } else if (!faded && solid) {
+      } else if (solid) {
         ;(node.material as THREE.Material).dispose()
         node.material = solid
         delete node.userData.solid
@@ -324,6 +345,7 @@ export class PieceLayer {
     object.position.copy(worldOf(piece.at))
     this.entries.set(piece.id, { piece, object })
     this.scene.add(object)
+    this.look(piece.id)
     return object
   }
 }

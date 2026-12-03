@@ -83,6 +83,8 @@ describe('tutorial', () => {
     const run = new Run(1)
     step(5).setup(run)
     drop(run, 'rook', 0, 4)
+    expect(take(run, 'rook', 0, -1)).toEqual([])
+    run.endTurn()
     take(run, 'rook', 0, -1)
     const events = take(run, 'rook', 0, -5)
     expect(events.at(-1)?.type).toBe('roundWon')

@@ -7,6 +7,7 @@ import { type DragSession, onDrag } from './drag'
 export class HandView {
   private readonly cards = el('div', { class: 'cards', 'data-coach': 'hand' })
   private readonly redraw = el('button', { class: 'btn redraw' })
+  private readonly endTurn = el('button', { class: 'btn end-turn' }, ['End turn'])
   private readonly pile = el('div', { class: 'pile' })
 
   constructor(
@@ -14,9 +15,11 @@ export class HandView {
     private readonly icons: Record<PieceKind, string>,
     private readonly onSelect: (cardId: string) => void,
     onRedraw: () => void,
+    onEndTurn: () => void,
     onCardDrag: (cardId: string) => DragSession | undefined,
   ) {
     this.redraw.addEventListener('click', onRedraw)
+    this.endTurn.addEventListener('click', onEndTurn)
     onDrag(this.cards, (down) => {
       const id = (down.target as Element).closest<HTMLElement>('[data-card-id]')?.dataset.cardId
       return id ? onCardDrag(id) : undefined
@@ -24,12 +27,18 @@ export class HandView {
     root.append(
       el('footer', { class: 'hand' }, [
         this.cards,
-        el('div', { class: 'hand-side' }, [this.redraw, this.pile]),
+        el('div', { class: 'hand-side' }, [this.endTurn, this.redraw, this.pile]),
       ]),
     )
   }
 
-  update(run: Run, selected: string | undefined, busy: boolean, duel: boolean): void {
+  update(
+    run: Run,
+    selected: string | undefined,
+    busy: boolean,
+    duel: boolean,
+    endTurn: boolean,
+  ): void {
     this.cards.replaceChildren(
       ...run.hand.map((card, i) =>
         el(
@@ -51,6 +60,8 @@ export class HandView {
         ),
       ),
     )
+    this.endTurn.hidden = !endTurn
+    this.endTurn.disabled = busy || !run.canEndTurn()
     this.redraw.hidden = duel
     this.redraw.textContent = `Redraw ${run.redrawsLeft}`
     this.redraw.disabled = busy || !run.canRedraw()

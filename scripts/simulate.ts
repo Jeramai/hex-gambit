@@ -90,6 +90,13 @@ const forceDeploy = (run: Run): RunEvent[] => {
   return card && at ? run.deploy(card.id, at) : []
 }
 
+const passOrDeploy = (run: Run): RunEvent[] => {
+  const passed = run.endTurn()
+  if (passed.length > 0) return passed
+  if (run.hand.length === 0) run.redraw()
+  return forceDeploy(run)
+}
+
 type Outcome = { cleared: number; ending: string }
 
 const lossOf = (events: readonly RunEvent[]): string | undefined => {
@@ -101,8 +108,10 @@ const playRound = (run: Run): string => {
   for (let step = 0; step < MAX_STEPS && run.phase === 'round'; step++) {
     const dropped = lossOf(deployAll(run))
     if (dropped) return dropped
-    const move = bestMove(run)
-    const events = move ? run.move(move.piece.id, move.to) : forceDeploy(run)
+    const found = bestMove(run)
+    const idle = found?.piece.kind === 'king' && !found.capture && run.canEndTurn()
+    const move = idle ? undefined : found
+    const events = move ? run.move(move.piece.id, move.to) : passOrDeploy(run)
     const lost = lossOf(events)
     if (lost) return lost
     if (events.length === 0 && run.phase === 'round') return 'bot stuck'

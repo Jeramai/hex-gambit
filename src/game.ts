@@ -118,6 +118,7 @@ export class Game {
       this.icons,
       (id) => this.selectCard(id),
       () => this.redraw(),
+      () => this.endTurn(),
       (id) => this.dragCard(id),
     )
     this.shop = new ShopView(this.icons)
@@ -527,7 +528,7 @@ export class Game {
     this.board.setPreview(
       movesFromDrop(this.run.board, card.kind, at).map((m) => ({
         at: m.to,
-        kind: m.capture ? 'capture' : 'move',
+        kind: m.capture && !this.run.enemyReplies ? 'capture' : 'move',
       })),
     )
   }
@@ -609,6 +610,11 @@ export class Game {
   private redraw(): void {
     if (this.busy || !this.run.redraw()) return
     this.select(this.firstCard())
+  }
+
+  private endTurn(): void {
+    if (this.busy) return
+    void this.act(() => this.run.endTurn())
   }
 
   private select(selection: Selection): void {
@@ -723,6 +729,9 @@ export class Game {
           await wait(300)
           sfx.lose()
           this.showEnd('Run over', LOSS_TEXT[event.reason])
+          break
+        case 'pass':
+          sfx.turn()
           break
         case 'won':
           await wait(300)
@@ -914,6 +923,7 @@ export class Game {
     run.movesLeft = 99
     run.relics = []
     run.enemyReplies = false
+    run.waiting = []
     run.deployFilter = (at) => dropKeepsKingSafe(run.board, 'player', at)
     run.moveFilter = undefined
     this.captures.update(view.captured ?? [], view.lost ?? [])
@@ -1093,8 +1103,10 @@ export class Game {
       sel?.type === 'card' ? sel.id : undefined,
       this.busy,
       this.duel !== undefined,
+      this.duel === undefined && this.run.enemyReplies,
     )
     this.showCheck()
+    this.pieces.rest(this.run.phase === 'round' ? this.run.waiting : [])
     const marks: { at: Hex; kind: MarkKind }[] = []
     if (this.run.phase === 'round' && !this.busy) {
       for (const m of allMoves(this.run.board, 'enemy')) {
@@ -1111,7 +1123,8 @@ export class Game {
         const card = this.selectedCard()
         for (const at of this.run.deployCells()) {
           marks.push({ at, kind: 'deploy' })
-          if (card && dropCanCapture(this.run.board, card.kind, at))
+          const instant = card && !this.run.enemyReplies
+          if (instant && dropCanCapture(this.run.board, card.kind, at))
             marks.push({ at, kind: 'strong' })
           if (deployIsUnsafe(this.run.board, at)) marks.push({ at, kind: 'danger' })
         }
