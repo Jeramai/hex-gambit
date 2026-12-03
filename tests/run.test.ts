@@ -26,6 +26,17 @@ describe('Run', () => {
     expect(run.hand).toHaveLength(HAND_SIZE - 1)
   })
 
+  it('allows a redraw only before the first drop of a turn', () => {
+    const run = new Run(3)
+    expect(run.canRedraw()).toBe(true)
+    const card = run.hand.find((c) => c.kind === 'pawn') ?? must(run.hand[0])
+    run.deploy(card.id, must(run.deployCells()[0]))
+    expect(run.redraw()).toBe(false)
+    const move = must(run.legalMoves(card.id)[0])
+    run.move(card.id, move.to)
+    expect(run.redraw()).toBe(run.phase === 'round')
+  })
+
   it('spends a move and lets the enemy answer', () => {
     const run = new Run(3)
     const card = run.hand.find((c) => c.kind === 'pawn') ?? must(run.hand[0])

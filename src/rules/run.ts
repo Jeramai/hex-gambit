@@ -75,6 +75,7 @@ export class Run {
   board: Board = []
   movesLeft = 0
   redrawsLeft = 0
+  deployedThisTurn = false
   score = 0
   streak = 0
   relics: string[] = []
@@ -140,6 +141,7 @@ export class Run {
     this.movesLeft = spec.moves
     this.brain = spec.brain
     this.redrawsLeft = REDRAWS
+    this.deployedThisTurn = false
     this.board = [
       {
         id: `king-${this.roundIndex}`,
@@ -171,6 +173,7 @@ export class Run {
     const piece: Piece = { id: card.id, kind: card.kind, side: 'player', at, moved: false }
     this.hand = this.hand.filter((c) => c.id !== cardId)
     this.board = [...this.board, piece]
+    this.deployedThisTurn = true
     return [{ type: 'deploy', piece }, ...this.stuck()]
   }
 
@@ -196,6 +199,7 @@ export class Run {
       coldTile: this.round.boss?.coldTile,
     })
     this.board = applied.board
+    this.deployedThisTurn = false
     this.streak = move.capture ? this.streak + 1 : 0
     this.score += score.total
     this.movesLeft -= 1
@@ -222,8 +226,17 @@ export class Run {
     return [...events, ...this.stuck()]
   }
 
+  canRedraw(): boolean {
+    return (
+      this.phase === 'round' &&
+      !this.deployedThisTurn &&
+      this.redrawsLeft > 0 &&
+      this.drawPile.length > 0
+    )
+  }
+
   redraw(): boolean {
-    if (this.phase !== 'round' || this.redrawsLeft === 0 || this.drawPile.length === 0) return false
+    if (!this.canRedraw()) return false
     this.redrawsLeft -= 1
     this.hand = []
     this.draw()
@@ -237,7 +250,7 @@ export class Run {
     const cells = this.deployCells().filter(
       (at) => !checked || dropKeepsKingSafe(this.board, 'player', at),
     )
-    const hasCards = this.hand.length > 0 || (this.redrawsLeft > 0 && this.drawPile.length > 0)
+    const hasCards = this.hand.length > 0 || this.canRedraw()
     return hasCards && cells.length > 0
   }
 

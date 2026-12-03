@@ -92,7 +92,9 @@ export class Hud {
     this.score.classList.add('is-hot')
     await tween(420, (k) => this.setScore(Math.round(from + (score - from) * k)))
     this.score.classList.remove('is-hot')
-    await tween(200, () => {})
+  }
+
+  clearTally(): void {
     this.spark.textContent = '0'
     this.flame.textContent = '0'
     this.tally.replaceChildren()

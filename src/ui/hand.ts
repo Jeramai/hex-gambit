@@ -53,8 +53,7 @@ export class HandView {
     )
     this.redraw.hidden = duel
     this.redraw.textContent = `Redraw ${run.redrawsLeft}`
-    this.redraw.disabled =
-      busy || run.redrawsLeft === 0 || run.drawPile.length === 0 || run.phase !== 'round'
+    this.redraw.disabled = busy || !run.canRedraw()
     this.pile.textContent = `Deck ${run.drawPile.length}`
   }
 }

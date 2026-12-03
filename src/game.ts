@@ -167,6 +167,7 @@ export class Game {
     this.selection = undefined
     this.busy = true
     this.shownScore = 0
+    this.hud.clearTally()
     this.pieces.sync([])
     this.refresh()
     this.onTitle = true
@@ -348,6 +349,7 @@ export class Game {
   private async enterRound(): Promise<void> {
     const epoch = this.epoch
     saveRun(this.run)
+    this.hud.clearTally()
     this.busy = true
     this.shownScore = this.run.score
     this.select(undefined)
@@ -628,6 +630,7 @@ export class Game {
     const scoreBefore = this.run.score
     const events = action()
     if (events.length === 0) return
+    this.hud.clearTally()
     const epoch = this.epoch
     this.busy = true
     this.selection = undefined
