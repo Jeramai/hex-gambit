@@ -3,10 +3,13 @@ import type { Hex } from '../src/rules/hex'
 import { allMoves, applyMove, type Move, movesFor } from '../src/rules/moves'
 import { type Piece, type PieceKind, SPARK_VALUE } from '../src/rules/pieces'
 import { ROUNDS } from '../src/rules/rounds'
+import { RELICS } from '../src/rules/relics'
 import { Run, type RunEvent } from '../src/rules/run'
 
-const RUNS = 300
+const RUNS = Number(import.meta.env.SIM_RUNS ?? 150)
 const MAX_STEPS = 200
+const HAND = 99
+const UPGRADES: readonly PieceKind[] = ['knight', 'bishop', 'rook', 'queen']
 
 const distance = (a: Hex, b: Hex): number =>
   (Math.abs(a.q - b.q) + Math.abs(a.r - b.r) + Math.abs(a.q + a.r - b.q - b.r)) / 2
@@ -50,7 +53,8 @@ const moveValue = (board: Board, move: Move): number => {
 
 const deployAll = (run: Run): RunEvent[] => {
   const events: RunEvent[] = []
-  while (run.phase === 'round' && run.hand.length > 0) {
+  const limit = run.dropCost > 0 ? 1 : HAND
+  for (let i = 0; i < limit && run.phase === 'round' && run.hand.length > 0; i++) {
     let best: { cardId: string; at: Hex; value: number } | undefined
     for (const card of run.hand) {
       for (const at of run.deployCells()) {
@@ -59,6 +63,7 @@ const deployAll = (run: Run): RunEvent[] => {
       }
     }
     if (!best || best.value === Number.NEGATIVE_INFINITY) break
+    if (run.dropCost > 0 && best.value < SPARK_VALUE.pawn && run.board.length > 1) break
     events.push(...run.deploy(best.cardId, best.at))
   }
   return events
@@ -133,3 +138,27 @@ const endings = new Map<string, number>()
 for (const o of outcomes) endings.set(o.ending, (endings.get(o.ending) ?? 0) + 1)
 console.log(`cleared ${reached.join(', ')}`)
 console.log(`endings ${[...endings].map(([k, v]) => `${k} ${v}`).join(', ')}`)
+
+const isolated = (index: number): number => {
+  let cleared = 0
+  for (let seed = 1; seed <= RUNS; seed++) {
+    const run = new Run(seed * 31)
+    run.roundIndex = index
+    for (let i = 0; i < Math.round(index * 1.5); i++) {
+      const kind = UPGRADES[i % UPGRADES.length] ?? 'knight'
+      run.deck = [...run.deck, { id: `u${i}`, kind }]
+    }
+    run.relics = [...RELICS]
+      .sort((a, b) => a.cost - b.cost)
+      .slice(0, index)
+      .map((r) => r.id)
+    run.startRound()
+    const result = playRound(run)
+    if (result === 'shop' || result === 'won') cleared++
+  }
+  return cleared
+}
+
+console.log(
+  `isolated ${ROUNDS.map((round, i) => `${round.name}: ${isolated(i)}/${RUNS}`).join(', ')}`,
+)

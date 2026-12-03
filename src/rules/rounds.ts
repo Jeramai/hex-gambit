@@ -8,7 +8,12 @@ export type RoundSpec = {
   readonly enemies: readonly PieceKind[]
   readonly reward: number
   readonly brain: Brain
-  readonly boss?: { readonly name: string; readonly text: string; readonly coldTile: TileColor }
+  readonly boss?: {
+    readonly name: string
+    readonly text: string
+    readonly coldTile?: TileColor
+    readonly dropCost?: number
+  }
 }
 
 export const ROUNDS: readonly RoundSpec[] = [
@@ -38,6 +43,70 @@ export const ROUNDS: readonly RoundSpec[] = [
       'rook',
       'bishop',
       'bishop',
+      'knight',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+    ],
+  },
+  {
+    name: 'Round 4',
+    moves: 9,
+    reward: 6,
+    brain: { plans: true, guard: 0.4, hunt: 1, noise: 0.5 },
+    enemies: [
+      'king',
+      'queen',
+      'rook',
+      'knight',
+      'knight',
+      'bishop',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+    ],
+  },
+  {
+    name: 'Round 5',
+    moves: 10,
+    reward: 7,
+    brain: { plans: true, guard: 0.5, hunt: 1, noise: 0.4 },
+    enemies: [
+      'king',
+      'queen',
+      'rook',
+      'rook',
+      'bishop',
+      'bishop',
+      'knight',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+      'pawn',
+    ],
+  },
+  {
+    name: 'The Ember Toll',
+    moves: 9,
+    reward: 10,
+    brain: { plans: true, guard: 0.5, hunt: 1, noise: 0.3 },
+    boss: { name: 'The Ember Toll', text: 'Every drop costs 1 move', dropCost: 1 },
+    enemies: [
+      'king',
+      'queen',
+      'rook',
+      'rook',
+      'bishop',
+      'bishop',
+      'knight',
       'knight',
       'pawn',
       'pawn',

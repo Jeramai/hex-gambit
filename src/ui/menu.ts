@@ -1,3 +1,4 @@
+import { sfx } from '../audio/sfx'
 import { el } from './dom'
 import { showOverlay } from './overlay'
 
@@ -66,6 +67,13 @@ export class Menu {
       [this.rulesOf(mode)],
       [
         { label: exit.label, danger: true, onClick: () => this.confirm(exit) },
+        {
+          label: sfx.muted ? 'Sound off' : 'Sound on',
+          onClick: (button) => {
+            sfx.setMuted(!sfx.muted)
+            button.textContent = sfx.muted ? 'Sound off' : 'Sound on'
+          },
+        },
         { label: 'Resume', primary: true, onClick: () => this.close() },
       ],
       'menu',

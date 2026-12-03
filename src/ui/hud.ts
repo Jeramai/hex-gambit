@@ -1,3 +1,4 @@
+import { sfx } from '../audio/sfx'
 import { tween } from '../render/animate'
 import { relicById } from '../rules/relics'
 import type { Run } from '../rules/run'
@@ -67,8 +68,10 @@ export class Hud {
   async tallyLines(lines: readonly ScoreLine[]): Promise<void> {
     let spark = 0
     let flame = 1
+    let step = 0
     this.tally.replaceChildren()
     for (const line of lines) {
+      sfx.tick(step++)
       if (line.spark !== undefined) spark += line.spark
       if (line.flame !== undefined) flame += line.flame
       if (line.times !== undefined) flame *= line.times
@@ -90,6 +93,7 @@ export class Hud {
   async countTo(score: number): Promise<void> {
     const from = this.shownScore
     this.score.classList.add('is-hot')
+    sfx.score()
     await tween(420, (k) => this.setScore(Math.round(from + (score - from) * k)))
     this.score.classList.remove('is-hot')
   }

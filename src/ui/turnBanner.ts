@@ -1,3 +1,4 @@
+import { sfx } from '../audio/sfx'
 import { el } from './dom'
 
 export type Turn = 'yours' | 'theirs' | 'left'
@@ -68,6 +69,8 @@ export class TurnBanner {
 
   private playSweep(kind: Sweep): void {
     window.clearTimeout(this.sweepTimer)
+    if (kind === 'check') sfx.check()
+    if (kind === 'yours') sfx.turn()
     this.sweepText.textContent = SWEEP_TEXT[kind]
     this.sweep.className = `turn-sweep is-${kind}`
     this.sweep.hidden = false

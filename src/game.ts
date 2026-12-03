@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { sfx } from './audio/sfx'
 import { holdTweens, wait } from './render/animate'
 import { BoardView, type MarkKind, worldOf } from './render/boardView'
 import { Effects } from './render/effects'
@@ -343,7 +344,9 @@ export class Game {
     this.run = save ? Run.resume(save) : new Run(Date.now())
     const epoch = this.epoch
     await this.enterPlay()
-    if (epoch === this.epoch) await this.enterRound()
+    if (epoch !== this.epoch) return
+    if (this.run.phase === 'shop') this.openShop()
+    else await this.enterRound()
   }
 
   private async enterRound(): Promise<void> {
@@ -451,6 +454,7 @@ export class Game {
     const own = from && pieceAt(this.run.board, from)
     if (own?.side !== 'player') return
     if (this.run.legalMoves(own.id).length === 0) {
+      sfx.deny()
       void this.pieces.shake(own.id)
       return
     }
@@ -578,6 +582,7 @@ export class Game {
     }
     const own = pieceAt(this.run.board, at)
     if (own?.side === 'player' && this.run.legalMoves(own.id).length === 0) {
+      sfx.deny()
       void this.pieces.shake(own.id)
       this.select(undefined)
       return
@@ -592,6 +597,7 @@ export class Game {
   private selectCard(id: string): void {
     if (this.busy) return
     const same = this.selection?.type === 'card' && this.selection.id === id
+    sfx.select()
     this.select(same ? undefined : { type: 'card', id })
   }
 
@@ -669,16 +675,19 @@ export class Game {
       switch (event.type) {
         case 'deploy':
           await this.pieces.drop(event.piece)
+          sfx.drop()
           this.effects.burst(worldOf(event.piece.at), 8, 0.4)
           break
         case 'move': {
           const { move } = event
           if (event.by === 'enemy') await wait(220)
+          sfx.move(event.by === 'enemy')
           await this.pieces.hop(move.piece.id, move.to, move.piece.kind === 'knight' ? 2.4 : 0.8)
           const spot = worldOf(move.to)
           if (move.capture) {
             const big = event.by === 'player'
             holdTweens(big ? 110 : 60)
+            sfx.capture(big ? 0.4 + (event.score?.total ?? 0) / 600 : 0.2)
             void this.pieces.pop(move.capture.id)
             this.effects.burst(spot, big ? 30 : 14, big ? 1 + (event.score?.total ?? 0) / 400 : 0.6)
             this.stage.kick(big ? Math.min(0.8, 0.25 + (event.score?.total ?? 0) / 600) : 0.2)
@@ -699,14 +708,17 @@ export class Game {
         }
         case 'roundWon':
           await wait(300)
+          sfx.win()
           this.showReward(event.reward)
           break
         case 'lost':
           await wait(300)
+          sfx.lose()
           this.showEnd('Run over', LOSS_TEXT[event.reason])
           break
         case 'won':
           await wait(300)
+          sfx.win()
           this.effects.burst(new THREE.Vector3(0, 0, 0), 80, 2)
           this.showEnd('Watch cleared', `You beat ${this.run.round.name}.`)
           break
@@ -715,6 +727,7 @@ export class Game {
   }
 
   private showReward(reward: Reward): void {
+    saveRun(this.run)
     const row = (label: string, value: number) =>
       el('div', { class: 'row' }, [el('span', {}, [label]), el('b', {}, [`+${value}`])])
     const close = showOverlay(
@@ -740,10 +753,13 @@ export class Game {
   }
 
   private openShop(): void {
+    saveRun(this.run)
     this.refresh()
     this.shop.show(this.run, {
       onBuy: (id) => {
-        if (this.run.buy(id)) this.openShop()
+        if (!this.run.buy(id)) return
+        sfx.buy()
+        this.openShop()
       },
       onReroll: () => {
         if (this.run.reroll()) this.openShop()
@@ -985,6 +1001,8 @@ export class Game {
 
   private showDuelEnd(won: boolean, ending: DuelEnd): void {
     if (won) this.effects.burst(new THREE.Vector3(0, 0, 0), 80, 2)
+    if (won) sfx.win()
+    else sfx.lose()
     const text = DUEL_END_TEXT[ending]
     this.closeDuelOverlay = showOverlay(
       won ? 'You win' : 'You lose',

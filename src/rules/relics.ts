@@ -70,6 +70,30 @@ export const RELICS: readonly Relic[] = [
     color: css(SWATCH.orchid),
     times: (ctx) => (ctx.isLastMove ? 3 : 1),
   },
+  {
+    id: 'pawn-banner',
+    name: 'Pawn Banner',
+    text: '+25 Spark for Pawn captures',
+    cost: 4,
+    color: css(SWATCH.seafoam),
+    spark: (ctx) => (ctx.move.piece.kind === 'pawn' ? 25 : 0),
+  },
+  {
+    id: 'night-coal',
+    name: 'Night Coal',
+    text: '+3 Flame for captures on Dark tiles',
+    cost: 5,
+    color: css(SWATCH.coral),
+    flame: (ctx) => (onTile(ctx, 2) ? 3 : 0),
+  },
+  {
+    id: 'iron-seal',
+    name: 'Iron Seal',
+    text: 'x2 Flame for Rook and Queen captures',
+    cost: 7,
+    color: css(SWATCH.frost),
+    times: (ctx) => (ctx.move.piece.kind === 'rook' || ctx.move.piece.kind === 'queen' ? 2 : 1),
+  },
 ]
 
 export const relicById = (id: string): Relic => {

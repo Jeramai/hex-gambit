@@ -105,11 +105,21 @@ export class Run {
     run.deck = [...save.deck]
     run.relics = [...save.relics]
     run.nextId = save.nextId
-    run.startRound()
+    if (!save.shop) {
+      run.startRound()
+      return run
+    }
+    run.phase = 'shop'
+    run.offers = [...save.shop.offers]
+    run.rerollCost = save.shop.rerollCost
+    run.board = []
+    run.hand = []
+    run.rng = createRng(save.seed + save.roundIndex * 7919 + save.nextId)
     return run
   }
 
   toSave(): RunSave {
+    const shop = this.phase === 'shop'
     return {
       version: 1,
       seed: this.seed,
@@ -117,7 +127,8 @@ export class Run {
       embers: this.embers,
       deck: this.deck,
       relics: this.relics,
-      nextId: this.roundStartId,
+      nextId: shop ? this.nextId : this.roundStartId,
+      ...(shop ? { shop: { offers: this.offers, rerollCost: this.rerollCost } } : {}),
     }
   }
 
@@ -125,6 +136,10 @@ export class Run {
     const spec = ROUNDS[this.roundIndex]
     if (!spec) throw new Error(`no round ${this.roundIndex}`)
     return spec
+  }
+
+  get dropCost(): number {
+    return this.label ? 0 : (this.round.boss?.dropCost ?? 0)
   }
 
   get isLastRound(): boolean {
@@ -162,6 +177,7 @@ export class Run {
   }
 
   deployCells(): Hex[] {
+    if (this.movesLeft < this.dropCost) return []
     const filter = this.deployFilter
     return filter ? this.zoneCells().filter(filter) : this.zoneCells()
   }
@@ -170,6 +186,7 @@ export class Run {
     const card = this.hand.find((c) => c.id === cardId)
     if (this.phase !== 'round' || !card) return []
     if (!this.deployCells().some((h) => sameHex(h, at))) return []
+    this.movesLeft -= this.dropCost
     const piece: Piece = { id: card.id, kind: card.kind, side: 'player', at, moved: false }
     this.hand = this.hand.filter((c) => c.id !== cardId)
     this.board = [...this.board, piece]
@@ -250,7 +267,7 @@ export class Run {
     const cells = this.deployCells().filter(
       (at) => !checked || dropKeepsKingSafe(this.board, 'player', at),
     )
-    const hasCards = this.hand.length > 0 || this.canRedraw()
+    const hasCards = this.movesLeft >= this.dropCost && (this.hand.length > 0 || this.canRedraw())
     return hasCards && cells.length > 0
   }
 
