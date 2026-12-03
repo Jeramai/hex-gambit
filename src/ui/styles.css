@@ -254,6 +254,43 @@ body::before {
   color: var(--flame);
 }
 
+.hud > .captures {
+  rotate: 0.9deg;
+}
+
+.capture-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 6px;
+  font-weight: 700;
+}
+
+.capture-icons {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  min-height: 36px;
+}
+
+.capture-icons img {
+  width: 28px;
+  height: 36px;
+  margin-right: -8px;
+  image-rendering: pixelated;
+  filter: drop-shadow(1px 0 0 var(--text)) drop-shadow(-1px 0 0 var(--text))
+    drop-shadow(0 1px 0 var(--text)) drop-shadow(0 -1px 0 var(--text));
+  animation: slide-in 180ms ease-out;
+}
+
+.capture-lead {
+  color: var(--primary);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
 .stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -866,6 +903,23 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
   .score {
     font-size: 22px;
     margin-bottom: 4px;
+  }
+
+  .capture-row {
+    margin-top: 2px;
+    gap: 0 6px;
+    font-size: 13px;
+    line-height: 1.2;
+  }
+
+  .capture-icons {
+    min-height: 21px;
+  }
+
+  .capture-icons img {
+    width: 16px;
+    height: 21px;
+    margin-right: -5px;
   }
 
   .spark,

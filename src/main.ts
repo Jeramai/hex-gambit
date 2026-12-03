@@ -17,3 +17,6 @@ const code = matchCodeFromUrl()
 if (code && DUEL_SERVER) game.joinDuel(code, { host: false, rulesOnStart: true })
 else game.showTitle()
 if (import.meta.env.DEV) Object.assign(window, { game })
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('./sw.js').catch(() => undefined)
+}

@@ -28,11 +28,13 @@ import type { RunSave } from './rules/runSave'
 import { type StepProgress, TUTORIAL } from './tutorial/steps'
 import { DUEL_SERVER, DuelLink, matchLink, newMatchCode, normalizeCode } from './duel/link'
 import { Coach } from './ui/coach'
+import { CapturesPanel } from './ui/captures'
 import { el, floatText } from './ui/dom'
 import { type DragSession, onDrag } from './ui/drag'
 import { DragAvatar } from './ui/dragAvatar'
 import { copyText } from './ui/copy'
 import { Menu, type MenuMode } from './ui/menu'
+import { alertTurn, askTurnAlerts } from './ui/turnAlert'
 import { duelRules, runRules } from './ui/rules'
 import { type Turn, TurnBanner } from './ui/turnBanner'
 import { PieceLabel } from './ui/pieceLabel'
@@ -76,6 +78,7 @@ export class Game {
   private readonly hand: HandView
   private readonly shop: ShopView
   private readonly icons: Record<PieceKind, string>
+  private readonly captures: CapturesPanel
   private readonly raycaster = new THREE.Raycaster()
   private run = new Run(Date.now())
   private selection: Selection
@@ -90,6 +93,7 @@ export class Game {
   private duelQueue: Promise<void> = Promise.resolve()
   private duelStatus: DuelStatus | undefined
   private duelLastKey: string | undefined
+  private duelYourTurn = false
   private closeDuelOverlay: (() => void) | undefined
   private rulesOnStart = false
   private readonly avatar: DragAvatar
@@ -105,7 +109,8 @@ export class Game {
     this.pieces = new PieceLayer(this.stage.scene)
     this.effects = new Effects(this.stage.scene)
     this.icons = renderIcons()
-    this.hud = new Hud(ui)
+    this.captures = new CapturesPanel(renderIcons('enemy'), this.icons)
+    this.hud = new Hud(ui, this.captures)
     this.avatar = new DragAvatar(ui)
     this.turnBanner = new TurnBanner(ui)
     this.hand = new HandView(
@@ -696,7 +701,10 @@ export class Game {
             await this.pieces.promote({ ...move.piece, at: move.to, kind: 'queen' })
           }
           const screen = this.stage.toScreen(spot.setY(1.6))
-          if (event.score) {
+          if (this.duel && move.capture) {
+            const verb = event.by === 'player' ? 'Took' : 'Lost'
+            floatText(screen.x, screen.y, `${verb} ${PIECE_NAMES[move.capture.kind]}`, 'small')
+          } else if (event.score) {
             floatText(screen.x, screen.y, `+${event.score.total}`, 'big')
             await this.hud.tallyLines(event.score.lines)
             shown += event.score.total
@@ -807,6 +815,7 @@ export class Game {
         return
       }
       close()
+      askTurnAlerts()
       this.joinDuel(code, { host: false, rulesOnStart: false })
     }
     const joinButton = el('button', { class: 'btn code-join', disabled: true, onclick: join }, [
@@ -835,6 +844,7 @@ export class Game {
           duel: true,
           onClick: () => {
             close()
+            askTurnAlerts()
             this.joinDuel(newMatchCode(), { host: true, rulesOnStart: false })
           },
         },
@@ -878,6 +888,7 @@ export class Game {
     this.duel = undefined
     this.duelStatus = undefined
     this.duelLastKey = undefined
+    this.duelYourTurn = false
     this.closeDuelOverlay?.()
     this.closeDuelOverlay = undefined
     if (window.location.search) window.history.replaceState(null, '', window.location.pathname)
@@ -905,6 +916,9 @@ export class Game {
     run.enemyReplies = false
     run.deployFilter = (at) => dropKeepsKingSafe(run.board, 'player', at)
     run.moveFilter = undefined
+    this.captures.update(view.captured ?? [], view.lost ?? [])
+    if (view.yourTurn && !this.duelYourTurn) alertTurn()
+    this.duelYourTurn = view.yourTurn
     this.busy = !view.yourTurn
   }
 
@@ -961,6 +975,7 @@ export class Game {
           label: 'Play',
           primary: true,
           onClick: () => {
+            askTurnAlerts()
             this.closeDuelOverlay?.()
             this.closeDuelOverlay = undefined
           },

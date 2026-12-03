@@ -3,6 +3,7 @@ import { tween } from '../render/animate'
 import { relicById } from '../rules/relics'
 import type { Run } from '../rules/run'
 import type { ScoreLine } from '../rules/score'
+import type { CapturesPanel } from './captures'
 import { el } from './dom'
 
 export class Hud {
@@ -17,27 +18,33 @@ export class Hud {
   private readonly embers = el('b')
   private readonly relics = el('div', { class: 'relics' })
   private readonly stats: HTMLElement
+  private readonly scorePanel: HTMLElement
   private shownScore = 0
 
-  constructor(root: HTMLElement) {
+  constructor(
+    root: HTMLElement,
+    private readonly captures: CapturesPanel,
+  ) {
     this.stats = el('section', { class: 'panel stats' }, [
       el('div', { 'data-coach': 'moves' }, [el('span', { class: 'label' }, ['Moves']), this.moves]),
       el('div', {}, [el('span', { class: 'label' }, ['Embers']), this.embers]),
     ])
+    this.scorePanel = el('section', { class: 'panel' }, [
+      el('div', { class: 'label' }, ['Score']),
+      this.score,
+      el('div', { class: 'formula' }, [
+        this.spark,
+        el('span', { class: 'times' }, ['x']),
+        this.flame,
+      ]),
+      this.tally,
+    ])
     root.append(
       el('aside', { class: 'hud' }, [
         el('section', { class: 'panel round' }, [this.roundName, this.bossText, this.target]),
-        el('section', { class: 'panel' }, [
-          el('div', { class: 'label' }, ['Score']),
-          this.score,
-          el('div', { class: 'formula' }, [
-            this.spark,
-            el('span', { class: 'times' }, ['x']),
-            this.flame,
-          ]),
-          this.tally,
-        ]),
+        this.scorePanel,
         this.stats,
+        captures.node,
       ]),
       this.relics,
     )
@@ -46,6 +53,8 @@ export class Hud {
   update(run: Run, score: number, duel: boolean): void {
     const boss = run.label ? undefined : run.round.boss
     this.stats.hidden = duel
+    this.scorePanel.hidden = duel
+    this.captures.node.hidden = !duel
     this.roundName.textContent = run.label ?? run.round.name
     this.bossText.textContent = boss?.text ?? ''
     this.bossText.hidden = !boss

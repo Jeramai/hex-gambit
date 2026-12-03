@@ -2,7 +2,7 @@ import { type Board, pieceAt } from './board'
 import { dropKeepsKingSafe, hasSafeMove, inCheck, safeMoves } from './check'
 import { ALL_CELLS, type Hex, hex, row, sameHex } from './hex'
 import { applyMove, type Move } from './moves'
-import type { Piece, Side } from './pieces'
+import type { Piece, PieceKind, Side } from './pieces'
 import { createRng, shuffle } from './random'
 import { HAND_SIZE, PLAYER_ZONE_ROW, STARTING_DECK } from './rounds'
 import type { Card } from './run'
@@ -26,7 +26,12 @@ export type DuelState = {
   readonly winner?: Side
   readonly ending?: DuelEnding
   readonly last?: DuelLast
+  // Optional: matches stored before this field existed lack it.
+  readonly taken?: Readonly<Record<Side, readonly PieceKind[]>>
 }
+
+export const takenBy = (state: DuelState, side: Side): readonly PieceKind[] =>
+  state.taken?.[side] ?? []
 
 export const other = (side: Side): Side => (side === 'player' ? 'enemy' : 'player')
 
@@ -83,6 +88,7 @@ const deploy = (state: DuelState, side: Side, cardId: string, at: Hex): DuelStat
   const [drawn, ...pile] = seat.pile
   const hand = [...seat.hand.filter((c) => c.id !== cardId), ...(drawn ? [drawn] : [])]
   return {
+    ...state,
     board: [...state.board, piece],
     seats: { ...state.seats, [side]: { hand, pile } },
     turn: other(side),
@@ -90,16 +96,25 @@ const deploy = (state: DuelState, side: Side, cardId: string, at: Hex): DuelStat
   }
 }
 
+const withTaken = (state: DuelState, side: Side, kind: PieceKind): DuelState['taken'] => {
+  const mine = [...takenBy(state, side), kind]
+  const theirs = takenBy(state, other(side))
+  return side === 'player' ? { player: mine, enemy: theirs } : { player: theirs, enemy: mine }
+}
+
 const move = (state: DuelState, side: Side, pieceId: string, to: Hex): DuelState | undefined => {
   const chosen = duelMoves(state, side, pieceId).find((m) => sameHex(m.to, to))
   if (!chosen) return undefined
   const applied = applyMove(state.board, chosen)
+  const capture = chosen.capture?.kind
+  const taken = capture ? withTaken(state, side, capture) : state.taken
   return {
     board: applied.board,
     seats: state.seats,
     turn: other(side),
-    winner: chosen.capture?.kind === 'king' ? side : undefined,
+    winner: capture === 'king' ? side : undefined,
     last: { type: 'move', by: side, move: chosen, promoted: applied.promoted },
+    ...(taken ? { taken } : {}),
   }
 }
 

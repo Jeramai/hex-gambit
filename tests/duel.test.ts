@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { applyDuel, type DuelState, duelMoves, forfeit, startDuel } from '../src/rules/duel'
+import {
+  applyDuel,
+  type DuelState,
+  duelDeployCells,
+  duelMoves,
+  forfeit,
+  startDuel,
+} from '../src/rules/duel'
 import { parseClientMessage, toSeat, viewFor } from '../src/rules/duelView'
 import { hex } from '../src/rules/hex'
 import { safeMoves } from '../src/rules/check'
@@ -54,6 +61,26 @@ describe('duel', () => {
     expect(applyDuel(won, 'enemy', { type: 'move', pieceId: 'king-enemy', to: hex(0, -4) })).toBe(
       undefined,
     )
+  })
+
+  it('keeps the captured pieces of each side through later turns', () => {
+    const start = startDuel(5)
+    const state: DuelState = {
+      ...start,
+      board: [
+        ...start.board,
+        { id: 'r', kind: 'rook', side: 'player', at: hex(0, -1), moved: true },
+        { id: 'n', kind: 'knight', side: 'enemy', at: hex(0, -3), moved: true },
+      ],
+    }
+    expect(viewFor(state, 'player')).toMatchObject({ captured: [], lost: [] })
+    const took = must(applyDuel(state, 'player', { type: 'move', pieceId: 'r', to: hex(0, -3) }))
+    const at = must(duelDeployCells(took, 'enemy')[0])
+    const next = must(
+      applyDuel(took, 'enemy', { type: 'deploy', cardId: firstCard(took, 'enemy').id, at }),
+    )
+    expect(viewFor(next, 'player')).toMatchObject({ captured: ['knight'], lost: [] })
+    expect(viewFor(next, 'enemy')).toMatchObject({ captured: [], lost: ['knight'] })
   })
 
   it('shows the top player the board from their own side', () => {

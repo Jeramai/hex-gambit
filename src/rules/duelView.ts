@@ -1,8 +1,8 @@
 import type { Board } from './board'
-import type { DuelAction, DuelEnding, DuelLast, DuelState } from './duel'
+import { type DuelAction, type DuelEnding, type DuelLast, type DuelState, takenBy } from './duel'
 import { type Hex, hex } from './hex'
 import type { Move } from './moves'
-import type { Piece, Side } from './pieces'
+import type { Piece, PieceKind, Side } from './pieces'
 import type { Card } from './run'
 
 export type DuelStatus = 'waiting' | 'playing' | 'over'
@@ -18,6 +18,9 @@ export type DuelView = {
   readonly youWon?: boolean
   readonly ending?: DuelEnding
   readonly last?: DuelLast
+  // Optional: an older Worker does not send them.
+  readonly captured?: readonly PieceKind[]
+  readonly lost?: readonly PieceKind[]
 }
 
 export type ServerMessage =
@@ -60,6 +63,8 @@ export const viewFor = (state: DuelState | undefined, seat: Side): DuelView => {
     pile: mine.pile.length,
     theirHand: state.seats[flipSide(seat)].hand.length,
     yourTurn: !winner && state.turn === seat,
+    captured: takenBy(state, seat),
+    lost: takenBy(state, flipSide(seat)),
     ...(winner ? { youWon: winner === seat } : {}),
     ...(state.ending ? { ending: state.ending } : {}),
     ...(state.last ? { last: flip ? flipLast(state.last) : state.last } : {}),

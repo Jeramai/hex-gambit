@@ -1,13 +1,13 @@
 import * as THREE from 'three'
 import { ROLE } from '../theme'
-import type { PieceKind } from '../rules/pieces'
+import type { PieceKind, Side } from '../rules/pieces'
 import { buildPiece } from './pieceModels'
 
 const KINDS: PieceKind[] = ['pawn', 'knight', 'bishop', 'rook', 'queen', 'king']
 const W = 28
 const H = 36
 
-export const renderIcons = (): Record<PieceKind, string> => {
+export const renderIcons = (side: Side = 'player'): Record<PieceKind, string> => {
   const canvas = document.createElement('canvas')
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true })
   renderer.setPixelRatio(1)
@@ -22,7 +22,7 @@ export const renderIcons = (): Record<PieceKind, string> => {
   camera.lookAt(0, 1.0, 0)
   const icons = {} as Record<PieceKind, string>
   for (const kind of KINDS) {
-    const piece = buildPiece(kind, 'player')
+    const piece = buildPiece(kind, side)
     piece.rotation.y += -0.6
     piece.scale.setScalar(1)
     scene.add(piece)
