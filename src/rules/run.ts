@@ -77,7 +77,6 @@ export class Run {
   movesLeft = 0
   redrawsLeft = 0
   deployedThisTurn = false
-  redrewThisTurn = false
   waiting: readonly string[] = []
   score = 0
   streak = 0
@@ -145,9 +144,9 @@ export class Run {
     return this.label ? 0 : (this.round.boss?.dropCost ?? 0)
   }
 
-  // A drop on a toll round already paid for this turn.
+  // End turn needs a drop, and a toll round already charged for it.
   get passCost(): number {
-    return this.deployedThisTurn && this.dropCost > 0 ? 0 : 1
+    return this.dropCost > 0 ? 0 : 1
   }
 
   get isLastRound(): boolean {
@@ -165,7 +164,6 @@ export class Run {
     this.brain = spec.brain
     this.redrawsLeft = REDRAWS
     this.deployedThisTurn = false
-    this.redrewThisTurn = false
     this.waiting = []
     this.board = [
       {
@@ -228,7 +226,6 @@ export class Run {
     })
     this.board = applied.board
     this.deployedThisTurn = false
-    this.redrewThisTurn = false
     this.waiting = []
     this.streak = move.capture ? this.streak + 1 : 0
     this.score += score.total
@@ -249,7 +246,7 @@ export class Run {
     return (
       this.phase === 'round' &&
       this.enemyReplies &&
-      (this.deployedThisTurn || this.redrewThisTurn) &&
+      this.deployedThisTurn &&
       this.movesLeft > 0 &&
       !inCheck(this.board, 'player')
     )
@@ -259,7 +256,6 @@ export class Run {
     if (!this.canEndTurn()) return []
     this.movesLeft -= this.passCost
     this.deployedThisTurn = false
-    this.redrewThisTurn = false
     this.waiting = []
     this.streak = 0
     return [{ type: 'pass' }, ...this.enemyReply()]
@@ -287,7 +283,6 @@ export class Run {
   redraw(): boolean {
     if (!this.canRedraw()) return false
     this.redrawsLeft -= 1
-    this.redrewThisTurn = true
     this.drawPile = shuffle(this.rng, [...this.drawPile, ...this.hand])
     this.hand = []
     this.draw()

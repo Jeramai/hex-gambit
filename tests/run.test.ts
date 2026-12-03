@@ -103,33 +103,14 @@ describe('Run', () => {
     expect(run.movesLeft).toBe(start - 1)
   })
 
-  it('does not end the turn before a drop in that turn', () => {
+  it('does not end the turn before a drop in that turn, even after a redraw', () => {
     const run = new Run(3)
     expect(run.canEndTurn()).toBe(false)
     expect(run.endTurn()).toEqual([])
+    run.redraw()
+    expect(run.canEndTurn()).toBe(false)
     run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
     expect(run.canEndTurn()).toBe(true)
-  })
-
-  it('ends the turn after a redraw for one move', () => {
-    const run = new Run(3)
-    expect(run.redraw()).toBe(true)
-    expect(run.canEndTurn()).toBe(true)
-    const events = run.endTurn()
-    expect(events[0]).toEqual({ type: 'pass' })
-    expect(run.movesLeft).toBe(must(ROUNDS[0]).moves - 1)
-    expect(run.canEndTurn()).toBe(false)
-  })
-
-  it('charges a move to end the turn after only a redraw on a round with a drop cost', () => {
-    const run = new Run(3)
-    run.roundIndex = ROUNDS.findIndex((r) => (r.boss?.dropCost ?? 0) > 0)
-    run.startRound()
-    run.board = run.board.filter((p) => p.side === 'player' || p.kind === 'king')
-    const start = run.movesLeft
-    run.redraw()
-    expect(run.endTurn()[0]).toEqual({ type: 'pass' })
-    expect(run.movesLeft).toBe(start - 1)
   })
 
   it('does not end the turn while the king is in check', () => {
