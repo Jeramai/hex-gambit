@@ -31,20 +31,22 @@ export class HandView {
 
   update(run: Run, selected: string | undefined, busy: boolean, duel: boolean): void {
     this.cards.replaceChildren(
-      ...run.hand.map((card) =>
+      ...run.hand.map((card, i) =>
         el(
           'button',
           {
             class: `card${card.id === selected ? ' is-selected' : ''}`,
             'data-card-id': card.id,
-            style: `--card-face:${css(KIND[card.kind])}`,
+            style: `--card-face:${css(KIND[card.kind])};--off:${i - (run.hand.length - 1) / 2}`,
             title: PIECE_HELP[card.kind],
             disabled: busy || run.phase !== 'round',
             onclick: () => this.onSelect(card.id),
           },
           [
-            el('img', { src: this.icons[card.kind], alt: '', draggable: 'false' }),
-            el('span', {}, [PIECE_NAMES[card.kind]]),
+            el('span', { class: 'card-face' }, [
+              el('img', { src: this.icons[card.kind], alt: '', draggable: 'false' }),
+              el('span', {}, [PIECE_NAMES[card.kind]]),
+            ]),
           ],
         ),
       ),

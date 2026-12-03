@@ -1,5 +1,8 @@
 import * as THREE from 'three'
-import { ACCENTS } from '../theme'
+import { ACCENTS, SWATCH } from '../theme'
+
+const EMBERS = [SWATCH.gold, SWATCH.tangerine, SWATCH.coral, SWATCH.glow]
+const EMBER_TOP = 10
 
 type Bit = {
   mesh: THREE.Mesh
@@ -14,12 +17,14 @@ export class Effects {
   private readonly geometry = new THREE.BoxGeometry(0.16, 0.16, 0.16)
   private readonly materials = ACCENTS.map((c) => new THREE.MeshBasicMaterial({ color: c }))
   private readonly motes: THREE.Mesh[] = []
+  private readonly emberMaterials = EMBERS.map((c) => new THREE.MeshBasicMaterial({ color: c }))
 
   constructor(private readonly scene: THREE.Scene) {
-    for (let i = 0; i < 36; i++) {
-      const mote = new THREE.Mesh(this.geometry, this.materials[i % this.materials.length])
-      mote.scale.setScalar(0.5)
-      this.resetMote(mote, Math.random() * 10)
+    for (let i = 0; i < 48; i++) {
+      const material = this.emberMaterials[i % this.emberMaterials.length]
+      const mote = new THREE.Mesh(this.geometry, material)
+      mote.userData.phase = Math.random() * Math.PI * 2
+      this.resetMote(mote, Math.random() * 12)
       this.motes.push(mote)
       scene.add(mote)
     }
@@ -47,7 +52,7 @@ export class Effects {
     }
   }
 
-  update(dt: number): void {
+  update(dt: number, now: number): void {
     for (let i = this.bits.length - 1; i >= 0; i--) {
       const bit = this.bits[i]
       if (!bit) continue
@@ -63,16 +68,22 @@ export class Effects {
       }
     }
     for (const mote of this.motes) {
+      const phase = mote.userData.phase as number
       mote.position.y += dt * (mote.userData.speed as number)
-      mote.rotation.y += dt
-      if (mote.position.y > 9) this.resetMote(mote, 0)
+      mote.position.x += Math.sin(now / 900 + phase) * dt * 0.6
+      mote.rotation.y += dt * 2
+      mote.rotation.x += dt
+      const life = (mote.position.y + 3) / (EMBER_TOP + 3)
+      const flicker = 0.75 + 0.25 * Math.sin(now / 90 + phase * 7)
+      mote.scale.setScalar(Math.max(0.05, (1 - life) * 0.9 * flicker))
+      if (mote.position.y > EMBER_TOP) this.resetMote(mote, 0)
     }
   }
 
   private resetMote(mote: THREE.Mesh, height: number): void {
     const angle = Math.random() * Math.PI * 2
-    const radius = 10 + Math.random() * 5
+    const radius = 9 + Math.random() * 7
     mote.position.set(Math.cos(angle) * radius, -3 + height, Math.sin(angle) * radius * 0.8)
-    mote.userData.speed = 0.4 + Math.random() * 0.8
+    mote.userData.speed = 0.7 + Math.random() * 1.4
   }
 }

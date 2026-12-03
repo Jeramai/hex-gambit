@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { ALL_CELLS, type Hex, hexKey, RADIUS, tileColor, toPixel } from '../rules/hex'
 import { ROLE, TILE } from '../theme'
+import { easeInOut, tween } from './animate'
 
 export type MarkKind =
   | 'move'
@@ -212,6 +213,20 @@ export class BoardView {
       beam.lookAt(to)
       group.add(ring, beam)
     }
+  }
+
+  spin(dt: number): void {
+    this.group.rotation.y = (this.group.rotation.y + dt * 0.18) % (Math.PI * 2)
+  }
+
+  async settle(): Promise<void> {
+    const from = this.group.rotation.y
+    const target = from > Math.PI ? Math.PI * 2 : 0
+    if (from === target) return
+    await tween(Math.abs(target - from) * 260, (k) => {
+      this.group.rotation.y = from + (target - from) * easeInOut(k)
+    })
+    this.group.rotation.y = 0
   }
 
   pulse(now: number): void {

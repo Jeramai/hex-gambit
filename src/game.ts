@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { wait } from './render/animate'
+import { holdTweens, wait } from './render/animate'
 import { BoardView, type MarkKind, worldOf } from './render/boardView'
 import { Effects } from './render/effects'
 import { renderIcons } from './render/icons'
@@ -29,12 +29,13 @@ import { el, floatText } from './ui/dom'
 import { type DragSession, onDrag } from './ui/drag'
 import { DragAvatar } from './ui/dragAvatar'
 import { copyText } from './ui/copy'
-import { duelRules } from './ui/duelRules'
+import { Menu, type MenuMode } from './ui/menu'
+import { duelRules, runRules } from './ui/rules'
 import { type Turn, TurnBanner } from './ui/turnBanner'
 import { PieceLabel } from './ui/pieceLabel'
 import { HandView } from './ui/hand'
 import { Hud } from './ui/hud'
-import { showOverlay } from './ui/overlay'
+import { closeOverlays, showOverlay } from './ui/overlay'
 import { ShopView } from './ui/shop'
 
 type Selection = { type: 'card'; id: string } | { type: 'piece'; id: string } | undefined
@@ -90,6 +91,9 @@ export class Game {
   private readonly avatar: DragAvatar
   private readonly turnBanner: TurnBanner
   private progress: StepProgress = { captures: 0, deploys: 0, moves: 0 }
+  private readonly menu: Menu
+  private epoch = 0
+  private onTitle = true
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
     this.stage = new Stage(canvas)
@@ -109,8 +113,15 @@ export class Game {
     )
     this.shop = new ShopView(this.icons)
     this.coach = new Coach(() => this.skipTutorial())
+    this.menu = new Menu(
+      ui,
+      () => this.menuMode(),
+      (mode) => (mode === 'duel' ? duelRules() : runRules()),
+      () => this.showTitle(),
+    )
     this.stage.onFrame((dt, now) => {
-      this.effects.update(dt)
+      this.effects.update(dt, now)
+      if (this.onTitle) this.board.spin(dt)
       this.board.pulse(now)
       this.pieces.idle(dt, now)
     })
@@ -119,22 +130,55 @@ export class Game {
     onDrag(canvas, (down) => this.dragPiece(down))
     canvas.addEventListener('pointerleave', () => this.label.show(undefined, 0, 0))
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') this.select(undefined)
+      if (e.key === 'Escape') this.onEscape()
     })
     this.refresh()
   }
 
+  private onEscape(): void {
+    if (this.menu.isOpen) this.menu.close()
+    else if (this.selection) this.select(undefined)
+    else if (!this.onTitle) this.menu.toggle()
+  }
+
+  private menuMode(): MenuMode {
+    if (this.duel) return 'duel'
+    return this.tutorialStep === undefined ? 'run' : 'tutorial'
+  }
+
+  private enterPlay(): Promise<void> {
+    this.onTitle = false
+    document.body.dataset.screen = 'play'
+    return this.board.settle()
+  }
+
+  private resetToTitle(): void {
+    this.epoch++
+    this.menu.close()
+    closeOverlays()
+    this.shop.hide()
+    this.leaveDuel()
+    this.tutorialStep = undefined
+    this.coach.hide()
+    this.run = new Run(Date.now())
+    this.selection = undefined
+    this.busy = true
+    this.shownScore = 0
+    this.pieces.sync([])
+    this.refresh()
+    this.onTitle = true
+    document.body.dataset.screen = 'title'
+  }
+
   showTitle(): void {
+    this.resetToTitle()
+    const logo = el('span', { class: 'logo' }, [
+      el('span', { class: 'logo-hex' }, ['Hex']),
+      el('span', { class: 'logo-gambit' }, ['Gambit']),
+    ])
     const close = showOverlay(
-      'Hex Gambit',
-      [
-        el('ul', { class: 'rules' }, [
-          el('li', {}, ['Take the enemy king before your moves run out.']),
-          el('li', {}, ['You cannot leave your king in check. Checkmate ends the run.']),
-          el('li', {}, ['Drop pieces from your hand for free. Every move costs 1.']),
-          el('li', {}, ['Captures score Spark x Flame. Score buys relics.']),
-        ]),
-      ],
+      logo,
+      [runRules()],
       [
         {
           label: 'How to play',
@@ -164,6 +208,7 @@ export class Game {
           },
         },
       ],
+      'title',
     )
   }
 
@@ -171,7 +216,9 @@ export class Game {
     this.leaveDuel()
     this.run = new Run(Date.now())
     this.pieces.sync([])
-    await this.enterStep(0)
+    const epoch = this.epoch
+    await this.enterPlay()
+    if (epoch === this.epoch) await this.enterStep(0)
   }
 
   private async enterStep(index: number): Promise<void> {
@@ -187,8 +234,10 @@ export class Game {
     this.selection = undefined
     this.refresh()
     if (this.run.board !== before) {
+      const epoch = this.epoch
       this.pieces.sync([])
       await Promise.all(this.run.board.map((p, i) => this.pieces.drop(p, i * 70)))
+      if (epoch !== this.epoch) return
     }
     this.busy = false
     this.selection = this.firstCard() ?? this.onlyMover()
@@ -215,11 +264,12 @@ export class Game {
         this.progress = { ...this.progress, captures, moves: this.progress.moves + 1 }
       }
     }
+    const epoch = this.epoch
     if (step.done(this.run, this.progress)) {
       this.busy = true
       this.refresh()
       await wait(700)
-      await this.enterStep(index + 1)
+      if (epoch === this.epoch) await this.enterStep(index + 1)
       return
     }
     const lost = events.find((e) => e.type === 'lost')
@@ -231,6 +281,7 @@ export class Game {
         step.coach,
       )
       await wait(1400)
+      if (epoch !== this.epoch) return
       this.pieces.sync([])
       await this.enterStep(index)
     }
@@ -268,10 +319,13 @@ export class Game {
   private async newRun(): Promise<void> {
     this.leaveDuel()
     this.run = new Run(Date.now())
-    await this.enterRound()
+    const epoch = this.epoch
+    await this.enterPlay()
+    if (epoch === this.epoch) await this.enterRound()
   }
 
   private async enterRound(): Promise<void> {
+    const epoch = this.epoch
     this.busy = true
     this.shownScore = this.run.score
     this.select(undefined)
@@ -296,7 +350,9 @@ export class Game {
         )
       })
     }
+    if (epoch !== this.epoch) return
     await Promise.all(this.run.board.map((p, i) => this.pieces.drop(p, i * 70)))
+    if (epoch !== this.epoch) return
     this.busy = false
     this.selection = this.firstCard()
     this.refresh()
@@ -550,10 +606,12 @@ export class Game {
     const scoreBefore = this.run.score
     const events = action()
     if (events.length === 0) return
+    const epoch = this.epoch
     this.busy = true
     this.selection = undefined
     this.refresh()
     await this.play(events, scoreBefore)
+    if (epoch !== this.epoch) return
     this.shownScore = this.run.score
     this.pieces.sync(this.run.board)
     this.busy = this.duel !== undefined || this.run.phase !== 'round'
@@ -577,8 +635,10 @@ export class Game {
 
   private async play(events: readonly RunEvent[], scoreBefore: number): Promise<void> {
     let shown = scoreBefore
+    const epoch = this.epoch
     const endings = new Set(['roundWon', 'lost', 'won'])
     for (const event of events) {
+      if (epoch !== this.epoch) return
       const scripted = this.tutorialStep !== undefined || this.duel !== undefined
       if (scripted && endings.has(event.type)) continue
       switch (event.type) {
@@ -592,8 +652,9 @@ export class Game {
           await this.pieces.hop(move.piece.id, move.to, move.piece.kind === 'knight' ? 2.4 : 0.8)
           const spot = worldOf(move.to)
           if (move.capture) {
-            void this.pieces.pop(move.capture.id)
             const big = event.by === 'player'
+            holdTweens(big ? 110 : 60)
+            void this.pieces.pop(move.capture.id)
             this.effects.burst(spot, big ? 30 : 14, big ? 1 + (event.score?.total ?? 0) / 400 : 0.6)
             this.stage.kick(big ? Math.min(0.8, 0.25 + (event.score?.total ?? 0) / 600) : 0.2)
           }
@@ -675,6 +736,7 @@ export class Game {
       title,
       [text],
       [
+        { label: 'Title screen', onClick: () => this.showTitle() },
         {
           label: 'New run',
           primary: true,
@@ -748,6 +810,7 @@ export class Game {
       this.tutorialStep = undefined
       this.coach.hide()
     }
+    void this.enterPlay()
     window.history.replaceState(null, '', `?duel=${code}`)
     this.duel = new DuelLink(server, code, {
       onView: (view) => void this.queueDuel(() => this.showDuelView(view)),
@@ -805,6 +868,7 @@ export class Game {
 
   private async showDuelView(view: DuelView): Promise<void> {
     if (!this.duel || view.status === 'waiting') return
+    const epoch = this.epoch
     const previous = this.duelStatus
     const fresh = previous === undefined || (previous === 'over' && view.status === 'playing')
     const key = view.last ? JSON.stringify(view.last) : undefined
@@ -823,6 +887,7 @@ export class Game {
       this.pieces.sync([])
       this.refresh()
       await Promise.all(view.board.map((p, i) => this.pieces.drop(p, i * 70)))
+      if (epoch !== this.epoch) return
       if (this.rulesOnStart) this.showDuelRules()
       this.rulesOnStart = false
     } else if (theirs && last) {
@@ -834,6 +899,7 @@ export class Game {
           ? { type: 'deploy', piece: last.piece }
           : { type: 'move', by: 'enemy', move: last.move, promoted: last.promoted }
       await this.play([event], this.run.score)
+      if (epoch !== this.epoch) return
     }
     this.applyDuelView(view)
     this.pieces.sync(this.run.board)

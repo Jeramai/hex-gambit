@@ -89,7 +89,9 @@ export class Hud {
 
   async countTo(score: number): Promise<void> {
     const from = this.shownScore
+    this.score.classList.add('is-hot')
     await tween(420, (k) => this.setScore(Math.round(from + (score - from) * k)))
+    this.score.classList.remove('is-hot')
     await tween(200, () => {})
     this.spark.textContent = '0'
     this.flame.textContent = '0'
