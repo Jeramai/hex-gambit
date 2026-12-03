@@ -891,31 +891,84 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
   .hud {
     top: 8px;
     left: 8px;
-    right: 60px;
+    right: 56px;
     width: auto;
-    grid-template-columns: 1fr 1.2fr 0.8fr;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 6px;
   }
 
   .panel {
-    padding: 6px 8px;
+    padding: 4px 8px;
+  }
+
+  .hud > .panel {
+    rotate: 0deg;
+  }
+
+  .label {
+    font-size: 11px;
   }
 
   .round-name {
-    font-size: 15px;
+    font-size: 14px;
+    white-space: nowrap;
   }
 
   .boss-text {
-    font-size: 13px;
+    margin-top: 0;
+    max-width: 90px;
+    font-size: 11px;
+    line-height: 1.2;
   }
 
   .target {
-    font-size: 13px;
+    margin-top: 2px;
+    padding: 0 4px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .score-panel .label {
+    display: none;
   }
 
   .score {
-    font-size: 22px;
-    margin-bottom: 4px;
+    font-size: 18px;
+    margin-bottom: 2px;
+    text-align: center;
+  }
+
+  .score-panel .formula {
+    grid-template-columns: minmax(28px, 1fr) auto minmax(28px, 1fr);
+    gap: 4px;
+  }
+
+  .spark,
+  .flame {
+    border-width: 2px;
+    font-size: 13px;
+    padding: 1px 0;
+    box-shadow: 0 2px 0 var(--ink);
+  }
+
+  .tally {
+    display: none;
+  }
+
+  .stats {
+    grid-template-columns: 1fr;
+    align-content: center;
+  }
+
+  .stats div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .stats b {
+    font-size: 15px;
   }
 
   .capture-row {
@@ -935,23 +988,6 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
     margin-right: -5px;
   }
 
-  .spark,
-  .flame {
-    font-size: 15px;
-  }
-
-  .tally {
-    display: none;
-  }
-
-  .stats {
-    grid-template-columns: 1fr;
-  }
-
-  .stats b {
-    font-size: 16px;
-  }
-
   .menu-btn {
     top: 8px;
     right: 8px;
@@ -964,7 +1000,7 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
 
   .relics {
     top: auto;
-    bottom: calc(148px + env(safe-area-inset-bottom));
+    bottom: calc(160px + env(safe-area-inset-bottom));
     right: 8px;
   }
 
@@ -973,34 +1009,55 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
   }
 
   .hand {
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    gap: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
     width: calc(100% - 16px);
     display: flex;
-    justify-content: center;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
   }
 
-  .cards {
-    --fan-drop: 2px;
-    --fan-tilt: 4deg;
-    gap: 2px;
-  }
-
-  .card {
-    width: min(54px, calc((100vw - 112px) / 5));
-    height: 78px;
-    font-size: 12px;
+  .hand-side {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .btn.redraw,
   .btn.end-turn {
+    flex: 1;
+    font-size: 15px;
+    padding: 8px;
+  }
+
+  .pile {
     font-size: 14px;
-    padding: 6px 8px;
+    white-space: nowrap;
+  }
+
+  .cards {
+    --fan-drop: 1px;
+    --fan-tilt: 1deg;
+    justify-content: center;
+    gap: 4px;
+    min-height: 0;
+  }
+
+  .card {
+    flex: 1 1 0;
+    max-width: 76px;
+    width: auto;
+    height: 92px;
+    font-size: 12px;
   }
 
   .card img {
-    width: 42px;
-    height: 54px;
+    width: 48px;
+    height: 62px;
+  }
+
+  .card.is-selected .card-face {
+    transform: translateY(-16px);
   }
 
   .offers {
@@ -1319,7 +1376,11 @@ body[data-turn="left"] .hand {
 
 @media (max-width: 760px) {
   .turn-banner {
-    top: 124px;
+    top: 100px;
+  }
+
+  .coach {
+    bottom: calc(168px + env(safe-area-inset-bottom));
   }
 
   .turn-banner.is-yours {

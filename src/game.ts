@@ -45,6 +45,11 @@ import { ShopView } from './ui/shop'
 
 type Selection = { type: 'card'; id: string } | { type: 'piece'; id: string } | undefined
 
+const PHONE = window.matchMedia('(max-width: 760px)')
+const FRAME_GAP = 8
+const TOUCH = window.matchMedia('(pointer: coarse)')
+const SNAP_REACH = 0.6
+
 const turnOf = (view: DuelView): Turn | undefined => {
   if (view.status !== 'playing') return undefined
   if (view.opponentOnline === false) return 'left'
@@ -135,6 +140,12 @@ export class Game {
       this.board.pulse(now)
       this.pieces.idle(dt, now)
     })
+    const reframe = () => this.reframe()
+    new ResizeObserver(reframe).observe(this.hud.node)
+    new ResizeObserver(reframe).observe(this.hand.node)
+    new ResizeObserver(reframe).observe(this.coach.node)
+    window.addEventListener('resize', reframe)
+    PHONE.addEventListener('change', reframe)
     canvas.addEventListener('pointermove', (e) => this.onPointerMove(e))
     canvas.addEventListener('click', (e) => this.onClick(e))
     onDrag(canvas, (down) => this.dragPiece(down))
@@ -159,6 +170,7 @@ export class Game {
   private enterPlay(): Promise<void> {
     this.onTitle = false
     document.body.dataset.screen = 'play'
+    this.reframe()
     return this.board.settle()
   }
 
@@ -179,6 +191,7 @@ export class Game {
     this.refresh()
     this.onTitle = true
     document.body.dataset.screen = 'title'
+    this.reframe()
   }
 
   private exitToTitle(): void {
@@ -391,6 +404,23 @@ export class Game {
     this.refresh()
   }
 
+  private reframe(): void {
+    const hud = this.hud.node.getBoundingClientRect()
+    const below = [this.hand.node, this.coach.node]
+      .map((node) => node.getBoundingClientRect())
+      .filter((rect) => rect.height > 0)
+    const floor = Math.min(window.innerHeight, ...below.map((rect) => rect.top))
+    const insets =
+      PHONE.matches && !this.onTitle
+        ? {
+            top: (hud.height > 0 ? hud.bottom : 0) + FRAME_GAP,
+            bottom: window.innerHeight - floor + FRAME_GAP,
+            side: FRAME_GAP,
+          }
+        : undefined
+    this.stage.fit(this.board.bounds(), insets)
+  }
+
   private hexAt(event: PointerEvent | MouseEvent, throughPieces = true): Hex | undefined {
     this.raycaster.setFromCamera(this.stage.ndc(event), this.stage.camera)
     const hits = this.raycaster.intersectObjects(
@@ -559,11 +589,30 @@ export class Game {
     return this.run.legalMoves(sel.id).some((m) => m.capture && sameHex(m.to, at))
   }
 
-  private isTarget(at: Hex): boolean {
+  private targets(): readonly Hex[] {
     const sel = this.selection
-    if (sel?.type === 'card') return this.run.deployCells().some((h) => sameHex(h, at))
-    if (sel?.type === 'piece') return this.run.legalMoves(sel.id).some((m) => sameHex(m.to, at))
-    return false
+    if (sel?.type === 'card') return this.run.deployCells()
+    if (sel?.type === 'piece') return this.run.legalMoves(sel.id).map((m) => m.to)
+    return []
+  }
+
+  private isTarget(at: Hex): boolean {
+    return this.targets().some((h) => sameHex(h, at))
+  }
+
+  /** On touch, a tap that just misses a legal cell lands on it. */
+  private snapTap(event: MouseEvent, at: Hex | undefined): Hex | undefined {
+    if (!TOUCH.matches || (at && this.isActionable(at))) return at
+    const origin = this.stage.toScreen(worldOf({ q: 0, r: 0 }))
+    const next = this.stage.toScreen(worldOf({ q: 1, r: 0 }))
+    const reach = Math.hypot(next.x - origin.x, next.y - origin.y) * SNAP_REACH
+    let best: { at: Hex; d: number } | undefined
+    for (const cell of this.targets()) {
+      const p = this.stage.toScreen(worldOf(cell))
+      const d = Math.hypot(p.x - event.clientX, p.y - event.clientY)
+      if (d <= reach && (!best || d < best.d)) best = { at: cell, d }
+    }
+    return best?.at ?? at
   }
 
   private isActionable(at: Hex): boolean {
@@ -572,7 +621,7 @@ export class Game {
 
   private onClick(event: MouseEvent): void {
     if (this.busy || this.run.phase !== 'round') return
-    const at = this.hexAt(event)
+    const at = this.snapTap(event, this.hexAt(event))
     if (!at) {
       this.select(undefined)
       return

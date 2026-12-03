@@ -19,6 +19,7 @@ export class Hud {
   private readonly relics = el('div', { class: 'relics' })
   private readonly stats: HTMLElement
   private readonly scorePanel: HTMLElement
+  readonly node: HTMLElement
   private shownScore = 0
 
   constructor(
@@ -29,7 +30,7 @@ export class Hud {
       el('div', { 'data-coach': 'moves' }, [el('span', { class: 'label' }, ['Moves']), this.moves]),
       el('div', {}, [el('span', { class: 'label' }, ['Embers']), this.embers]),
     ])
-    this.scorePanel = el('section', { class: 'panel' }, [
+    this.scorePanel = el('section', { class: 'panel score-panel' }, [
       el('div', { class: 'label' }, ['Score']),
       this.score,
       el('div', { class: 'formula' }, [
@@ -39,15 +40,13 @@ export class Hud {
       ]),
       this.tally,
     ])
-    root.append(
-      el('aside', { class: 'hud' }, [
-        el('section', { class: 'panel round' }, [this.roundName, this.bossText, this.target]),
-        this.scorePanel,
-        this.stats,
-        captures.node,
-      ]),
-      this.relics,
-    )
+    this.node = el('aside', { class: 'hud' }, [
+      el('section', { class: 'panel round' }, [this.roundName, this.bossText, this.target]),
+      this.scorePanel,
+      this.stats,
+      captures.node,
+    ])
+    root.append(this.node, this.relics)
   }
 
   update(run: Run, score: number, duel: boolean): void {

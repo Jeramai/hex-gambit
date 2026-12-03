@@ -9,6 +9,7 @@ export class HandView {
   private readonly redraw = el('button', { class: 'btn redraw' })
   private readonly endTurn = el('button', { class: 'btn end-turn' }, ['End turn'])
   private readonly pile = el('div', { class: 'pile' })
+  readonly node: HTMLElement
 
   constructor(
     root: HTMLElement,
@@ -24,12 +25,11 @@ export class HandView {
       const id = (down.target as Element).closest<HTMLElement>('[data-card-id]')?.dataset.cardId
       return id ? onCardDrag(id) : undefined
     })
-    root.append(
-      el('footer', { class: 'hand' }, [
-        this.cards,
-        el('div', { class: 'hand-side' }, [this.endTurn, this.redraw, this.pile]),
-      ]),
-    )
+    this.node = el('footer', { class: 'hand' }, [
+      this.cards,
+      el('div', { class: 'hand-side' }, [this.endTurn, this.redraw, this.pile]),
+    ])
+    root.append(this.node)
   }
 
   update(

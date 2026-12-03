@@ -4,7 +4,7 @@ import { el } from './dom'
 export class Coach {
   private readonly counter = el('span', { class: 'coach-step' })
   private readonly text = el('p')
-  private readonly node: HTMLElement
+  readonly node: HTMLElement
 
   constructor(onSkip: () => void) {
     this.node = el('div', { class: 'panel coach', hidden: true }, [

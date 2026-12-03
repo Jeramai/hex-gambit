@@ -15,6 +15,7 @@ export type MarkKind =
 
 const TILE_HEIGHT = 0.5
 const LIFT_STEP = 0.035
+const PIECE_TOP = 2.4
 const BEAM_Y = 2 * LIFT_STEP + 0.08
 
 const tint = (color: number, opacity: number): THREE.MeshBasicMaterial =>
@@ -129,6 +130,16 @@ export class BoardView {
       this.cursor,
     )
     scene.add(this.group)
+  }
+
+  /** Points that must stay on screen: the pedestal and the top of a piece on every cell. */
+  bounds(): THREE.Vector3[] {
+    const outer = RADIUS * Math.sqrt(3) + 1.4
+    const corners = Array.from({ length: 6 }, (_, i) => (i * Math.PI) / 3).flatMap((a) => [
+      new THREE.Vector3(Math.sin(a) * outer, 0, Math.cos(a) * outer),
+      new THREE.Vector3(Math.sin(a) * outer, -TILE_HEIGHT - 1.4, Math.cos(a) * outer),
+    ])
+    return [...corners, ...ALL_CELLS.map((cell) => worldOf(cell).setY(PIECE_TOP))]
   }
 
   tileAt(h: Hex): THREE.Mesh | undefined {
