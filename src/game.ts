@@ -1041,6 +1041,7 @@ export class Game {
 
   private duelLost(): void {
     if (!this.duel) return
+    const { code } = this.duel
     this.turnBanner.show(undefined)
     this.duel = undefined
     this.duelStatus = undefined
@@ -1051,11 +1052,15 @@ export class Game {
       [
         {
           label: 'Back',
-          primary: true,
           onClick: () => {
             this.leaveDuel()
             this.showTitle()
           },
+        },
+        {
+          label: 'Reconnect',
+          primary: true,
+          onClick: () => this.joinDuel(code, { host: false, rulesOnStart: false }),
         },
       ],
     )

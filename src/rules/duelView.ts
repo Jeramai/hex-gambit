@@ -26,6 +26,7 @@ export type DuelView = {
 export type ServerMessage =
   | { readonly type: 'view'; readonly view: DuelView }
   | { readonly type: 'error'; readonly text: string }
+  | { readonly type: 'replaced' }
 
 export type ClientMessage = DuelAction | { readonly type: 'rematch' } | { readonly type: 'resign' }
 

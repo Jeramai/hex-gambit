@@ -2,30 +2,39 @@ import { DurableObject } from 'cloudflare:workers'
 import { applyDuel, type DuelState, forfeit, other, startDuel } from '../../src/rules/duel'
 import { parseClientMessage, type ServerMessage, toSeat, viewFor } from '../../src/rules/duelView'
 import type { Side } from '../../src/rules/pieces'
+import { pickSeat, SEAT_TOKEN, SEATS, type SeatTokens } from '../../src/rules/seats'
 
 type Env = { readonly MATCH: DurableObjectNamespace<Match> }
 
-const SEATS: readonly Side[] = ['player', 'enemy']
 const ROUTE = /^\/duel\/([A-Z0-9]{4,12})$/
 const ORIGINS = new Set(['https://jeramai.github.io', 'http://localhost:4350'])
 const GRACE_MS = 45_000
 
 export class Match extends DurableObject<Env> {
   private state: DuelState | undefined
+  private tokens: SeatTokens = {}
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     void ctx.blockConcurrencyWhile(async () => {
       this.state = await ctx.storage.get<DuelState>('state')
+      this.tokens = (await ctx.storage.get<SeatTokens>('seats')) ?? {}
     })
   }
 
-  override async fetch(): Promise<Response> {
-    const seat = SEATS.find((s) => this.ctx.getWebSockets(s).length === 0)
+  override async fetch(request: Request): Promise<Response> {
+    const raw = new URL(request.url).searchParams.get('seat') ?? ''
+    const token = SEAT_TOKEN.test(raw) ? raw : undefined
+    const seat = pickSeat(this.tokens, token, (s) => this.online(s))
     if (!seat) return new Response('This match is full', { status: 409 })
+    for (const stale of this.ctx.getWebSockets(seat)) this.drop(stale)
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket]
     this.ctx.acceptWebSocket(server, [seat])
-    const full = SEATS.every((s) => this.ctx.getWebSockets(s).length > 0)
+    if (token && this.tokens[seat] !== token) {
+      this.tokens = { ...this.tokens, [seat]: token }
+      await this.ctx.storage.put('seats', this.tokens)
+    }
+    const full = SEATS.every((s) => s === seat || this.online(s))
     if (full && !this.state) await this.save(startDuel(Date.now()))
     else this.broadcast()
     if (!full && this.state && !this.state.winner) {
@@ -66,6 +75,15 @@ export class Match extends DurableObject<Env> {
     if (away.length === 1 && gone) {
       const next = forfeit(state, gone)
       if (next) await this.save(next)
+    }
+  }
+
+  private drop(ws: WebSocket): void {
+    this.send(ws, { type: 'replaced' })
+    try {
+      ws.close(4000, 'Replaced')
+    } catch {
+      // Already closed.
     }
   }
 
