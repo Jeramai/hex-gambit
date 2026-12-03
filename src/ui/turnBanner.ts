@@ -23,7 +23,8 @@ export class TurnBanner {
     this.sweepText,
   ])
   private turn: Turn | undefined
-  private checked = false
+  private checkKey: string | undefined
+  private sweptKey: string | undefined
   private sweepTimer: number | undefined
 
   constructor(root: HTMLElement) {
@@ -35,6 +36,7 @@ export class TurnBanner {
   show(turn: Turn | undefined): void {
     if (turn === this.turn) return
     this.turn = turn
+    this.sweptKey = undefined
     document.title = turn === 'yours' ? `${TEXT.yours} - ${TITLE}` : TITLE
     this.node.hidden = turn === undefined
     if (turn) document.body.dataset.turn = turn
@@ -51,13 +53,17 @@ export class TurnBanner {
     else this.playSweep(turn)
   }
 
-  check(on: boolean): void {
-    if (on === this.checked) return
-    this.checked = on
-    if (on) {
-      document.body.dataset.check = ''
-      this.playSweep('check')
-    } else delete document.body.dataset.check
+  check(key: string | undefined): void {
+    if (key === this.checkKey) return
+    this.checkKey = key
+    if (!key) {
+      delete document.body.dataset.check
+      return
+    }
+    document.body.dataset.check = ''
+    if (key === this.sweptKey) return
+    this.sweptKey = key
+    this.playSweep('check')
   }
 
   private playSweep(kind: Sweep): void {

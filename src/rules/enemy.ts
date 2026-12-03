@@ -1,4 +1,5 @@
 import type { Board } from './board'
+import { safeMoves } from './check'
 import type { Hex } from './hex'
 import { allMoves, applyMove, type Move } from './moves'
 import { type Piece, SPARK_VALUE } from './pieces'
@@ -40,7 +41,8 @@ const worth = (piece: Piece, guards: boolean): number => {
 
 const exposure = (board: Board, guards: boolean): number => {
   let worst = 0
-  for (const reply of allMoves(board, 'player')) {
+  const replies = board.filter((p) => p.side === 'player').flatMap((p) => safeMoves(board, p))
+  for (const reply of replies) {
     const victim = reply.capture
     if (!victim) continue
     const after = applyMove(board, reply).board

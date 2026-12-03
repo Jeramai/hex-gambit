@@ -302,17 +302,23 @@ export class Game {
     this.refresh()
   }
 
-  private hexAt(event: PointerEvent | MouseEvent): Hex | undefined {
+  private hexAt(event: PointerEvent | MouseEvent, throughPieces = true): Hex | undefined {
     this.raycaster.setFromCamera(this.stage.ndc(event), this.stage.camera)
     const hits = this.raycaster.intersectObjects(
       [...this.pieces.pickables(), ...this.board.tiles],
       true,
     )
-    const cells = hits.flatMap((hit) => {
-      const cell =
-        this.pieces.hexOfObject(hit.object) ?? (hit.object.userData.hex as Hex | undefined)
-      return cell ? [cell] : []
-    })
+    const cells: Hex[] = []
+    for (const hit of hits) {
+      const piece = this.pieces.hexOfObject(hit.object)
+      const tile = hit.object.userData.hex as Hex | undefined
+      if (piece) cells.push(piece)
+      else if (tile) {
+        cells.push(tile)
+        break
+      }
+    }
+    if (!throughPieces) return cells[0]
     return cells.find((cell) => this.isTarget(cell)) ?? cells[0]
   }
 
@@ -361,7 +367,7 @@ export class Game {
 
   private dragPiece(down: PointerEvent): DragSession | undefined {
     if (this.busy || this.run.phase !== 'round') return
-    const from = this.hexAt(down)
+    const from = this.hexAt(down, false)
     const own = from && pieceAt(this.run.board, from)
     if (own?.side !== 'player') return
     if (this.run.legalMoves(own.id).length === 0) {
@@ -532,6 +538,7 @@ export class Game {
     if (!duel) return this.act(apply)
     return this.queueDuel(() =>
       this.act(() => {
+        if (!duel.open) return []
         const events = apply()
         if (events.length > 0) duel.send(action)
         return events
@@ -938,7 +945,9 @@ export class Game {
       king?.at,
     )
     this.pieces.alarm(king?.id)
-    this.turnBanner.check(king !== undefined)
+    this.turnBanner.check(
+      king && `${this.run.movesLeft}:${attackers.map((p) => `${p.id}@${hexKey(p.at)}`).join()}`,
+    )
   }
 
   private refresh(): void {

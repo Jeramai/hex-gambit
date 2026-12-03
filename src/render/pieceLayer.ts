@@ -96,6 +96,7 @@ export class PieceLayer {
     if (!carry) return
     this.carry = undefined
     const entry = this.carriedId ? this.entries.get(this.carriedId) : undefined
+    this.carriedId = undefined
     if (entry && end === 'cancel') void this.flyHome(entry)
     if (entry) return
     if (end === 'cancel') {

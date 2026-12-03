@@ -45,6 +45,10 @@ export class DuelLink {
     })
   }
 
+  get open(): boolean {
+    return this.socket.readyState === WebSocket.OPEN
+  }
+
   send(message: DuelAction | ClientMessage): void {
     this.socket.send(JSON.stringify(message))
   }
