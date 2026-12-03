@@ -55,6 +55,7 @@ export class DuelLink {
 
   close(): void {
     this.closing = true
+    if (this.open) this.send({ type: 'resign' })
     this.socket.close()
   }
 }

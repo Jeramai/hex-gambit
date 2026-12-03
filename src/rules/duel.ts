@@ -15,7 +15,7 @@ export type DuelLast =
   | { readonly type: 'deploy'; readonly by: Side; readonly piece: Piece }
   | { readonly type: 'move'; readonly by: Side; readonly move: Move; readonly promoted: boolean }
 
-export type DuelEnding = 'mate' | 'stalemate'
+export type DuelEnding = 'mate' | 'stalemate' | 'forfeit'
 
 export type Seat = { readonly hand: readonly Card[]; readonly pile: readonly Card[] }
 
@@ -102,6 +102,9 @@ const move = (state: DuelState, side: Side, pieceId: string, to: Hex): DuelState
     last: { type: 'move', by: side, move: chosen, promoted: applied.promoted },
   }
 }
+
+export const forfeit = (state: DuelState, side: Side): DuelState | undefined =>
+  state.winner ? undefined : { ...state, winner: other(side), ending: 'forfeit' }
 
 export const applyDuel = (
   state: DuelState,

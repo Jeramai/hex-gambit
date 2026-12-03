@@ -18,6 +18,7 @@ import {
   SCORE_PER_EMBER,
   STARTING_DECK,
 } from './rounds'
+import type { RunSave } from './runSave'
 import { type ScoreResult, scoreMove } from './score'
 
 export type Phase = 'round' | 'shop' | 'lost' | 'won'
@@ -85,14 +86,38 @@ export class Run {
   brain: Brain
   deployFilter: ((at: Hex) => boolean) | undefined
   moveFilter: ((move: Move) => boolean) | undefined
-  private readonly rng: Rng
+  private rng: Rng
   private nextId = 0
+  private roundStartId = 0
 
-  constructor(seed: number) {
+  constructor(readonly seed: number) {
     this.rng = createRng(seed)
     this.deck = STARTING_DECK.map((kind) => this.card(kind))
     this.brain = this.round.brain
     this.startRound()
+  }
+
+  static resume(save: RunSave): Run {
+    const run = new Run(save.seed)
+    run.roundIndex = save.roundIndex
+    run.embers = save.embers
+    run.deck = [...save.deck]
+    run.relics = [...save.relics]
+    run.nextId = save.nextId
+    run.startRound()
+    return run
+  }
+
+  toSave(): RunSave {
+    return {
+      version: 1,
+      seed: this.seed,
+      roundIndex: this.roundIndex,
+      embers: this.embers,
+      deck: this.deck,
+      relics: this.relics,
+      nextId: this.roundStartId,
+    }
   }
 
   get round(): RoundSpec {
@@ -107,6 +132,8 @@ export class Run {
 
   startRound(): void {
     const spec = this.round
+    this.roundStartId = this.nextId
+    this.rng = createRng(this.seed + this.roundIndex * 7919)
     this.phase = 'round'
     this.score = 0
     this.streak = 0

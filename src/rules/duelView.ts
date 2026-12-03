@@ -24,7 +24,7 @@ export type ServerMessage =
   | { readonly type: 'view'; readonly view: DuelView }
   | { readonly type: 'error'; readonly text: string }
 
-export type ClientMessage = DuelAction | { readonly type: 'rematch' }
+export type ClientMessage = DuelAction | { readonly type: 'rematch' } | { readonly type: 'resign' }
 
 const flipHex = (h: Hex): Hex => hex(-h.q + 0, -h.r + 0)
 const flipSide = (side: Side): Side => (side === 'player' ? 'enemy' : 'player')
@@ -82,6 +82,7 @@ export const parseClientMessage = (raw: string): ClientMessage | undefined => {
   if (typeof data !== 'object' || data === null) return undefined
   const message = data as Record<string, unknown>
   if (message.type === 'rematch') return { type: 'rematch' }
+  if (message.type === 'resign') return { type: 'resign' }
   if (message.type === 'deploy' && typeof message.cardId === 'string' && isHex(message.at)) {
     return { type: 'deploy', cardId: message.cardId, at: hex(message.at.q, message.at.r) }
   }

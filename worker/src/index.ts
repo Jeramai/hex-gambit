@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { applyDuel, type DuelState, other, startDuel } from '../../src/rules/duel'
+import { applyDuel, type DuelState, forfeit, other, startDuel } from '../../src/rules/duel'
 import { parseClientMessage, type ServerMessage, toSeat, viewFor } from '../../src/rules/duelView'
 import type { Side } from '../../src/rules/pieces'
 
@@ -8,6 +8,7 @@ type Env = { readonly MATCH: DurableObjectNamespace<Match> }
 const SEATS: readonly Side[] = ['player', 'enemy']
 const ROUTE = /^\/duel\/([A-Z0-9]{4,12})$/
 const ORIGINS = new Set(['https://jeramai.github.io', 'http://localhost:4350'])
+const GRACE_MS = 45_000
 
 export class Match extends DurableObject<Env> {
   private state: DuelState | undefined
@@ -27,6 +28,9 @@ export class Match extends DurableObject<Env> {
     const full = SEATS.every((s) => this.ctx.getWebSockets(s).length > 0)
     if (full && !this.state) await this.save(startDuel(Date.now()))
     else this.broadcast()
+    if (!full && this.state && !this.state.winner) {
+      await this.ctx.storage.setAlarm(Date.now() + GRACE_MS)
+    }
     return new Response(null, { status: 101, webSocket: client })
   }
 
@@ -38,14 +42,35 @@ export class Match extends DurableObject<Env> {
       if (this.state?.winner) await this.save(startDuel(Date.now()))
       return
     }
+    if (message.type === 'resign') {
+      const next = this.state && forfeit(this.state, seat)
+      if (next) await this.save(next)
+      return
+    }
     const next = this.state && applyDuel(this.state, seat, toSeat(message, seat))
     if (next) return this.save(next)
     this.send(ws, { type: 'error', text: 'That move is not allowed' })
     this.send(ws, { type: 'view', view: this.viewFor(seat) })
   }
 
-  override webSocketClose(): void {
+  override async webSocketClose(): Promise<void> {
     this.broadcast()
+    if (this.state && !this.state.winner) await this.ctx.storage.setAlarm(Date.now() + GRACE_MS)
+  }
+
+  override async alarm(): Promise<void> {
+    const state = this.state
+    if (!state || state.winner) return
+    const away = SEATS.filter((seat) => !this.online(seat))
+    const [gone] = away
+    if (away.length === 1 && gone) {
+      const next = forfeit(state, gone)
+      if (next) await this.save(next)
+    }
+  }
+
+  private online(seat: Side): boolean {
+    return this.ctx.getWebSockets(seat).some((ws) => ws.readyState === WebSocket.READY_STATE_OPEN)
   }
 
   private async save(state: DuelState): Promise<void> {
@@ -63,10 +88,7 @@ export class Match extends DurableObject<Env> {
   }
 
   private viewFor(seat: Side) {
-    const online = this.ctx
-      .getWebSockets(other(seat))
-      .some((ws) => ws.readyState === WebSocket.READY_STATE_OPEN)
-    return { ...viewFor(this.state, seat), opponentOnline: online }
+    return { ...viewFor(this.state, seat), opponentOnline: this.online(other(seat)) }
   }
 
   private send(ws: WebSocket, message: ServerMessage): void {

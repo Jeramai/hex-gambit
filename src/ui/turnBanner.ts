@@ -5,7 +5,7 @@ export type Turn = 'yours' | 'theirs' | 'left'
 const TEXT: Record<Turn, string> = {
   yours: 'Your turn',
   theirs: 'Their turn',
-  left: 'Opponent left',
+  left: 'Opponent away',
 }
 
 type Sweep = 'yours' | 'theirs' | 'check'

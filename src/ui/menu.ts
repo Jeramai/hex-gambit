@@ -22,7 +22,7 @@ const EXIT: Record<MenuMode, Exit> = {
     heading: 'Menu',
     label: 'Leave match',
     ask: 'Leave match?',
-    text: 'Your opponent sees that you left.',
+    text: 'Your opponent wins the match.',
   },
 }
 

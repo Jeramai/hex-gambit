@@ -22,6 +22,8 @@ import { type Piece, PIECE_NAMES, type PieceKind } from './rules/pieces'
 import { dropCanCapture, movesFromDrop } from './rules/preview'
 import { type Card, type LossReason, type Reward, Run, type RunEvent } from './rules/run'
 import { markTutorialSeen, tutorialSeen } from './tutorial/seen'
+import { clearRun, loadRun, saveRun } from './runStore'
+import type { RunSave } from './rules/runSave'
 import { type StepProgress, TUTORIAL } from './tutorial/steps'
 import { DUEL_SERVER, DuelLink, matchLink, newMatchCode, normalizeCode } from './duel/link'
 import { Coach } from './ui/coach'
@@ -55,6 +57,7 @@ const DUEL_END_TEXT: Record<DuelEnd, { readonly won: string; readonly lost: stri
   },
   stalemate: { won: 'They have no legal move left.', lost: 'You have no legal move left.' },
   king: { won: 'Their king fell.', lost: 'Your king fell.' },
+  forfeit: { won: 'Your opponent left the match.', lost: 'You were away too long.' },
 }
 
 const LOSS_TEXT: Record<LossReason, string> = {
@@ -117,7 +120,7 @@ export class Game {
       ui,
       () => this.menuMode(),
       (mode) => (mode === 'duel' ? duelRules() : runRules()),
-      () => this.showTitle(),
+      () => this.exitToTitle(),
     )
     this.stage.onFrame((dt, now) => {
       this.effects.update(dt, now)
@@ -170,8 +173,14 @@ export class Game {
     document.body.dataset.screen = 'title'
   }
 
+  private exitToTitle(): void {
+    if (this.menuMode() === 'run') clearRun()
+    this.showTitle()
+  }
+
   showTitle(): void {
     this.resetToTitle()
+    const save = loadRun()
     const logo = el('span', { class: 'logo' }, [
       el('span', { class: 'logo-hex' }, ['Hex']),
       el('span', { class: 'logo-gambit' }, ['Gambit']),
@@ -200,13 +209,25 @@ export class Game {
             ]
           : []),
         {
-          label: 'Start run',
-          primary: true,
+          label: save ? 'New run' : 'Start run',
+          primary: !save,
           onClick: () => {
             close()
             void (tutorialSeen() ? this.newRun() : this.startTutorial())
           },
         },
+        ...(save
+          ? [
+              {
+                label: 'Continue run',
+                primary: true,
+                onClick: () => {
+                  close()
+                  void this.newRun(save)
+                },
+              },
+            ]
+          : []),
       ],
       'title',
     )
@@ -316,9 +337,9 @@ export class Game {
     markTutorialSeen()
   }
 
-  private async newRun(): Promise<void> {
+  private async newRun(save?: RunSave): Promise<void> {
     this.leaveDuel()
-    this.run = new Run(Date.now())
+    this.run = save ? Run.resume(save) : new Run(Date.now())
     const epoch = this.epoch
     await this.enterPlay()
     if (epoch === this.epoch) await this.enterRound()
@@ -326,6 +347,7 @@ export class Game {
 
   private async enterRound(): Promise<void> {
     const epoch = this.epoch
+    saveRun(this.run)
     this.busy = true
     this.shownScore = this.run.score
     this.select(undefined)
@@ -732,6 +754,7 @@ export class Game {
   }
 
   private showEnd(title: string, text: string): void {
+    clearRun()
     const close = showOverlay(
       title,
       [text],

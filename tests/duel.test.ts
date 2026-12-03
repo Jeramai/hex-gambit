@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyDuel, type DuelState, duelMoves, startDuel } from '../src/rules/duel'
+import { applyDuel, type DuelState, duelMoves, forfeit, startDuel } from '../src/rules/duel'
 import { parseClientMessage, toSeat, viewFor } from '../src/rules/duelView'
 import { hex } from '../src/rules/hex'
 import { safeMoves } from '../src/rules/check'
@@ -91,5 +91,22 @@ describe('duel', () => {
     expect(parseClientMessage('{"type":"move","pieceId":"a","to":{"q":1.5,"r":2}}')).toBe(undefined)
     expect(parseClientMessage('not json')).toBe(undefined)
     expect(parseClientMessage('{"type":"rematch"}')).toEqual({ type: 'rematch' })
+  })
+})
+
+describe('duel forfeit', () => {
+  it('gives the match to the side that stays', () => {
+    const next = must(forfeit(startDuel(1), 'enemy'))
+    expect(next).toMatchObject({ winner: 'player', ending: 'forfeit' })
+    expect(viewFor(next, 'enemy')).toMatchObject({ status: 'over', youWon: false })
+  })
+
+  it('does not change a finished match', () => {
+    const over = must(forfeit(startDuel(1), 'enemy'))
+    expect(forfeit(over, 'player')).toBe(undefined)
+  })
+
+  it('reads a resign message', () => {
+    expect(parseClientMessage('{"type":"resign"}')).toEqual({ type: 'resign' })
   })
 })

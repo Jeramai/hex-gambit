@@ -14,7 +14,8 @@
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "check": "biome check ."
+    "check": "biome check .",
+    "sim": "bun scripts/simulate.ts"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "5.3.0",

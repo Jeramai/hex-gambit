@@ -774,6 +774,10 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
   margin: 0;
 }
 
+.overlay.is-title .modal-actions {
+  flex-wrap: wrap;
+}
+
 .overlay.is-title .modal-body {
   background: color-mix(in srgb, var(--panel) 90%, transparent);
   border: 3px solid var(--ink);
