@@ -8,7 +8,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
+    "duel:dev": "wrangler dev -c worker/wrangler.jsonc --port 8787",
+    "duel:deploy": "wrangler deploy -c worker/wrangler.jsonc",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format .",
@@ -21,9 +23,11 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
+    "@cloudflare/workers-types": "5.20261201.1",
     "@types/three": "0.187.0",
     "typescript": "7.0.2",
     "vite": "8.4.1",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wrangler": "4.170.0"
   }
 }

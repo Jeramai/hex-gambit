@@ -2,6 +2,7 @@ import '@fontsource/pixelify-sans/400.css'
 import '@fontsource/pixelify-sans/700.css'
 import '@fontsource-variable/nunito'
 import './ui/styles.css'
+import { DUEL_SERVER, matchCodeFromUrl } from './duel/link'
 import { Game } from './game'
 import { applyThemeVars } from './ui/themeVars'
 
@@ -12,5 +13,7 @@ const ui = document.querySelector<HTMLDivElement>('#ui')
 if (!canvas || !ui) throw new Error('missing #stage or #ui')
 
 const game = new Game(canvas, ui)
-game.showTitle()
+const code = matchCodeFromUrl()
+if (code && DUEL_SERVER) game.joinDuel(code)
+else game.showTitle()
 if (import.meta.env.DEV) Object.assign(window, { game })

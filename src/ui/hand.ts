@@ -29,7 +29,7 @@ export class HandView {
     )
   }
 
-  update(run: Run, selected: string | undefined, busy: boolean): void {
+  update(run: Run, selected: string | undefined, busy: boolean, duel: boolean): void {
     this.cards.replaceChildren(
       ...run.hand.map((card) =>
         el(
@@ -49,6 +49,7 @@ export class HandView {
         ),
       ),
     )
+    this.redraw.hidden = duel
     this.redraw.textContent = `Redraw ${run.redrawsLeft}`
     this.redraw.disabled =
       busy || run.redrawsLeft === 0 || run.drawPile.length === 0 || run.phase !== 'round'

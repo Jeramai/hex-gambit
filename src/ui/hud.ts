@@ -15,9 +15,14 @@ export class Hud {
   private readonly moves = el('b')
   private readonly embers = el('b')
   private readonly relics = el('div', { class: 'relics' })
+  private readonly stats: HTMLElement
   private shownScore = 0
 
   constructor(root: HTMLElement) {
+    this.stats = el('section', { class: 'panel stats' }, [
+      el('div', { 'data-coach': 'moves' }, [el('span', { class: 'label' }, ['Moves']), this.moves]),
+      el('div', {}, [el('span', { class: 'label' }, ['Embers']), this.embers]),
+    ])
     root.append(
       el('aside', { class: 'hud' }, [
         el('section', { class: 'panel round' }, [this.roundName, this.bossText, this.target]),
@@ -31,20 +36,15 @@ export class Hud {
           ]),
           this.tally,
         ]),
-        el('section', { class: 'panel stats' }, [
-          el('div', { 'data-coach': 'moves' }, [
-            el('span', { class: 'label' }, ['Moves']),
-            this.moves,
-          ]),
-          el('div', {}, [el('span', { class: 'label' }, ['Embers']), this.embers]),
-        ]),
+        this.stats,
       ]),
       this.relics,
     )
   }
 
-  update(run: Run, score: number): void {
+  update(run: Run, score: number, duel: boolean): void {
     const boss = run.label ? undefined : run.round.boss
+    this.stats.hidden = duel
     this.roundName.textContent = run.label ?? run.round.name
     this.bossText.textContent = boss?.text ?? ''
     this.bossText.hidden = !boss

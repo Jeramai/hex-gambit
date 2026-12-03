@@ -721,3 +721,20 @@ body {
 .drag-avatar[hidden] {
   display: none;
 }
+
+.duel-link {
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  background: var(--deep);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.panel[hidden],
+.btn[hidden] {
+  display: none;
+}

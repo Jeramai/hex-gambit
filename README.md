@@ -14,6 +14,19 @@ bun run format:check
 bun run build
 ```
 
+## Duel
+
+Two players share a link and play over a Cloudflare Worker. Each match is one Durable Object
+that runs the shared rules in `src/rules/duel.ts` and checks every move.
+
+```bash
+bun run duel:dev      # ws://localhost:8787, used by `bun run dev`
+bun run duel:deploy   # needs `bunx wrangler login` once
+```
+
+The Pages build reads the Worker address from the `DUEL_URL` repository variable
+(`wss://hex-gambit-duel.<account>.workers.dev`). Without it, the duel button is hidden.
+
 - `src/rules` holds the game logic (moves, score, relics, run state). It has no DOM or Three.js imports, and tests cover it.
 - `src/render` draws the low-res 3D scene with Three.js.
 - `src/ui` holds the HTML HUD, hand, shop and overlays.

@@ -14,12 +14,15 @@ import {
   deployIsUnsafe,
   moveIsUnsafe,
 } from './rules/danger'
+import type { DuelAction } from './rules/duel'
+import type { DuelStatus, DuelView } from './rules/duelView'
 import { allMoves } from './rules/moves'
 import { type Piece, PIECE_NAMES, type PieceKind } from './rules/pieces'
 import { dropCanCapture, movesFromDrop } from './rules/preview'
-import { type LossReason, type Reward, Run, type RunEvent } from './rules/run'
+import { type Card, type LossReason, type Reward, Run, type RunEvent } from './rules/run'
 import { markTutorialSeen, tutorialSeen } from './tutorial/seen'
 import { type StepProgress, TUTORIAL } from './tutorial/steps'
+import { DUEL_SERVER, DuelLink, matchLink, newMatchCode } from './duel/link'
 import { Coach } from './ui/coach'
 import { el, floatText } from './ui/dom'
 import { type DragSession, onDrag } from './ui/drag'
@@ -56,6 +59,11 @@ export class Game {
   private readonly label = new PieceLabel()
   private tutorialStep: number | undefined
   private dragging = false
+  private duel: DuelLink | undefined
+  private duelQueue: Promise<void> = Promise.resolve()
+  private duelStatus: DuelStatus | undefined
+  private duelLastKey: string | undefined
+  private closeDuelOverlay: (() => void) | undefined
   private readonly avatar: DragAvatar
   private progress: StepProgress = { captures: 0, deploys: 0, moves: 0 }
 
@@ -114,6 +122,17 @@ export class Game {
               },
             ]
           : []),
+        ...(DUEL_SERVER
+          ? [
+              {
+                label: 'Play a friend',
+                onClick: () => {
+                  close()
+                  this.joinDuel(newMatchCode())
+                },
+              },
+            ]
+          : []),
         {
           label: 'Start run',
           primary: true,
@@ -127,6 +146,7 @@ export class Game {
   }
 
   private async startTutorial(): Promise<void> {
+    this.leaveDuel()
     this.run = new Run(Date.now())
     this.pieces.sync([])
     await this.enterStep(0)
@@ -224,6 +244,7 @@ export class Game {
   }
 
   private async newRun(): Promise<void> {
+    this.leaveDuel()
     this.run = new Run(Date.now())
     await this.enterRound()
   }
@@ -304,7 +325,7 @@ export class Game {
         const placed = at !== undefined && this.run.deployCells().some((h) => sameHex(h, at))
         this.pieces.endCarry(placed ? 'place' : 'cancel')
         if (placed) {
-          void this.act(() => this.run.deploy(id, at))
+          this.deploy(id, at)
           return
         }
         this.hoverAt(undefined, e)
@@ -336,7 +357,7 @@ export class Game {
         const placed = over !== undefined && legal(over)
         this.pieces.endCarry(placed ? 'place' : 'cancel')
         if (placed) {
-          void this.act(() => this.run.move(own.id, over))
+          this.moveTo(own.id, over)
           return
         }
         this.hoverAt(undefined, e)
@@ -428,11 +449,11 @@ export class Game {
     }
     const sel = this.selection
     if (sel?.type === 'card' && this.run.deployCells().some((h) => sameHex(h, at))) {
-      void this.act(() => this.run.deploy(sel.id, at))
+      this.deploy(sel.id, at)
       return
     }
     if (sel?.type === 'piece' && this.run.legalMoves(sel.id).some((m) => sameHex(m.to, at))) {
-      void this.act(() => this.run.move(sel.id, at))
+      this.moveTo(sel.id, at)
       return
     }
     const own = pieceAt(this.run.board, at)
@@ -459,6 +480,26 @@ export class Game {
     this.refresh()
   }
 
+  private deploy(cardId: string, at: Hex): void {
+    void this.perform({ type: 'deploy', cardId, at }, () => this.run.deploy(cardId, at))
+  }
+
+  private moveTo(pieceId: string, to: Hex): void {
+    void this.perform({ type: 'move', pieceId, to }, () => this.run.move(pieceId, to))
+  }
+
+  private perform(action: DuelAction, apply: () => RunEvent[]): Promise<void> {
+    const duel = this.duel
+    if (!duel) return this.act(apply)
+    return this.queueDuel(() =>
+      this.act(() => {
+        const events = apply()
+        if (events.length > 0) duel.send(action)
+        return events
+      }),
+    )
+  }
+
   private async act(action: () => RunEvent[]): Promise<void> {
     const scoreBefore = this.run.score
     const events = action()
@@ -469,7 +510,7 @@ export class Game {
     await this.play(events, scoreBefore)
     this.shownScore = this.run.score
     this.pieces.sync(this.run.board)
-    this.busy = this.run.phase !== 'round'
+    this.busy = this.duel !== undefined || this.run.phase !== 'round'
     this.selection = this.nextSelection(events)
     this.refresh()
     if (this.tutorialStep !== undefined) await this.advanceTutorial(events)
@@ -492,7 +533,8 @@ export class Game {
     let shown = scoreBefore
     const endings = new Set(['roundWon', 'lost', 'won'])
     for (const event of events) {
-      if (this.tutorialStep !== undefined && endings.has(event.type)) continue
+      const scripted = this.tutorialStep !== undefined || this.duel !== undefined
+      if (scripted && endings.has(event.type)) continue
       switch (event.type) {
         case 'deploy':
           await this.pieces.drop(event.piece)
@@ -599,14 +641,187 @@ export class Game {
     )
   }
 
+  joinDuel(code: string): void {
+    const server = DUEL_SERVER
+    if (!server) return
+    this.leaveDuel()
+    if (this.tutorialStep !== undefined) {
+      this.tutorialStep = undefined
+      this.coach.hide()
+    }
+    window.history.replaceState(null, '', `?duel=${code}`)
+    this.duel = new DuelLink(server, code, {
+      onView: (view) => void this.queueDuel(() => this.showDuelView(view)),
+      onLost: () => void this.queueDuel(async () => this.duelLost()),
+    })
+    this.run = new Run(Date.now())
+    this.applyDuelView({
+      status: 'waiting',
+      board: [],
+      hand: [],
+      pile: 0,
+      theirHand: 0,
+      yourTurn: false,
+    })
+    this.pieces.sync([])
+    this.refresh()
+    this.showLobby(code)
+  }
+
+  private leaveDuel(): void {
+    this.duel?.close()
+    this.duel = undefined
+    this.duelStatus = undefined
+    this.duelLastKey = undefined
+    this.closeDuelOverlay?.()
+    this.closeDuelOverlay = undefined
+    if (window.location.search) window.history.replaceState(null, '', window.location.pathname)
+  }
+
+  private queueDuel(task: () => Promise<void>): Promise<void> {
+    this.duelQueue = this.duelQueue.then(task).catch((error: unknown) => console.error(error))
+    return this.duelQueue
+  }
+
+  private applyDuelView(view: DuelView): void {
+    const run = this.run
+    run.phase = view.status === 'playing' ? 'round' : 'lost'
+    run.label = view.yourTurn ? 'Your turn' : 'Their turn'
+    if (view.opponentOnline === false && view.status === 'playing') run.label = 'Opponent left'
+    run.board = view.board
+    run.hand = [...view.hand]
+    run.drawPile = Array.from(
+      { length: view.pile },
+      (_, i): Card => ({ id: `pile-${i}`, kind: 'pawn' }),
+    )
+    run.redrawsLeft = 0
+    run.movesLeft = 99
+    run.relics = []
+    run.enemyReplies = false
+    run.deployFilter = undefined
+    run.moveFilter = undefined
+    this.busy = !view.yourTurn
+  }
+
+  private async showDuelView(view: DuelView): Promise<void> {
+    if (!this.duel || view.status === 'waiting') return
+    const previous = this.duelStatus
+    const fresh = previous === undefined || (previous === 'over' && view.status === 'playing')
+    const key = view.last ? JSON.stringify(view.last) : undefined
+    const last = view.last
+    const theirs = !fresh && last?.by === 'enemy' && key !== this.duelLastKey
+    this.duelLastKey = key
+    this.duelStatus = view.status
+    if (fresh) {
+      this.closeDuelOverlay?.()
+      this.closeDuelOverlay = undefined
+      this.shownScore = 0
+      this.run.score = 0
+      this.applyDuelView(view)
+      this.busy = true
+      this.selection = undefined
+      this.pieces.sync([])
+      this.refresh()
+      await Promise.all(view.board.map((p, i) => this.pieces.drop(p, i * 70)))
+    } else if (theirs && last) {
+      this.busy = true
+      this.selection = undefined
+      this.refresh()
+      const event: RunEvent =
+        last.type === 'deploy'
+          ? { type: 'deploy', piece: last.piece }
+          : { type: 'move', by: 'enemy', move: last.move, promoted: last.promoted }
+      await this.play([event], this.run.score)
+    }
+    this.applyDuelView(view)
+    this.pieces.sync(this.run.board)
+    this.selection = undefined
+    this.refresh()
+    if (view.status === 'over' && previous !== 'over') this.showDuelEnd(view.youWon === true)
+  }
+
+  private showLobby(code: string): void {
+    const link = matchLink(code)
+    const field = el('input', { class: 'duel-link', value: link, readonly: true })
+    this.closeDuelOverlay = showOverlay(
+      'Play a friend',
+      ['Send this link to a friend. The match starts when they open it.', field],
+      [
+        {
+          label: 'Cancel',
+          onClick: () => {
+            this.leaveDuel()
+            this.showTitle()
+          },
+        },
+        {
+          label: 'Copy link',
+          primary: true,
+          onClick: () => {
+            field.select()
+            void navigator.clipboard?.writeText(link)
+          },
+        },
+      ],
+    )
+  }
+
+  private showDuelEnd(won: boolean): void {
+    if (won) this.effects.burst(new THREE.Vector3(0, 0, 0), 80, 2)
+    this.closeDuelOverlay = showOverlay(
+      won ? 'You win' : 'You lose',
+      [won ? 'Their king fell.' : 'Your king fell.'],
+      [
+        {
+          label: 'Leave',
+          onClick: () => {
+            this.leaveDuel()
+            this.showTitle()
+          },
+        },
+        {
+          label: 'Rematch',
+          primary: true,
+          onClick: () => this.duel?.send({ type: 'rematch' }),
+        },
+      ],
+    )
+  }
+
+  private duelLost(): void {
+    if (!this.duel) return
+    this.duel = undefined
+    this.duelStatus = undefined
+    this.closeDuelOverlay?.()
+    this.closeDuelOverlay = showOverlay(
+      'Disconnected',
+      ['The match is full or the server is not reachable.'],
+      [
+        {
+          label: 'Back',
+          primary: true,
+          onClick: () => {
+            this.leaveDuel()
+            this.showTitle()
+          },
+        },
+      ],
+    )
+  }
+
   private refresh(): void {
     this.hoverKey = undefined
     this.board.setCursor(undefined, 0)
     this.board.showThreats([], undefined)
     this.showDropPreview(undefined)
-    this.hud.update(this.run, this.shownScore)
+    this.hud.update(this.run, this.shownScore, this.duel !== undefined)
     const sel = this.selection
-    this.hand.update(this.run, sel?.type === 'card' ? sel.id : undefined, this.busy)
+    this.hand.update(
+      this.run,
+      sel?.type === 'card' ? sel.id : undefined,
+      this.busy,
+      this.duel !== undefined,
+    )
     const marks: { at: Hex; kind: MarkKind }[] = []
     if (this.run.phase === 'round' && !this.busy) {
       for (const m of allMoves(this.run.board, 'enemy')) {
