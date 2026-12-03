@@ -78,3 +78,21 @@ export const fromPixel = (x: number, y: number): Hex => {
   else if (dr > ds) rr = -rq - rs
   return hex(rq + 0, rr + 0)
 }
+
+const SNAP_RANGE = 1.2
+
+export const snapToTarget = (x: number, y: number, targets: readonly Hex[]): Hex => {
+  const nearest = fromPixel(x, y)
+  if (targets.some((t) => sameHex(t, nearest))) return nearest
+  let best = nearest
+  let bestDistance = SNAP_RANGE
+  for (const target of targets) {
+    const p = toPixel(target)
+    const distance = Math.hypot(p.x - x, p.y - y)
+    if (distance < bestDistance) {
+      best = target
+      bestDistance = distance
+    }
+  }
+  return best
+}

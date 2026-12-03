@@ -51,6 +51,13 @@ export class BoardView {
   }
   private hovered: THREE.Mesh | undefined
   private readonly threatGroup = new THREE.Group()
+  private readonly checkGroup = new THREE.Group()
+  private readonly checkMaterial = new THREE.MeshBasicMaterial({
+    color: ROLE.danger,
+    transparent: true,
+    opacity: 0.7,
+    depthWrite: false,
+  })
   private readonly threatMaterial = new THREE.MeshBasicMaterial({
     color: ROLE.danger,
     transparent: true,
@@ -111,7 +118,15 @@ export class BoardView {
     this.cursorArrow.rotation.x = Math.PI
     this.cursor.add(outline, this.cursorArrow)
     this.cursor.visible = false
-    this.group.add(pedestal, rim, this.markGroup, this.previewGroup, this.threatGroup, this.cursor)
+    this.group.add(
+      pedestal,
+      rim,
+      this.markGroup,
+      this.previewGroup,
+      this.threatGroup,
+      this.checkGroup,
+      this.cursor,
+    )
     scene.add(this.group)
   }
 
@@ -161,7 +176,25 @@ export class BoardView {
   }
 
   showThreats(attackers: readonly Hex[], target: Hex | undefined): void {
-    this.threatGroup.clear()
+    this.drawThreats(this.threatGroup, attackers, target)
+  }
+
+  showCheck(attackers: readonly Hex[], king: Hex | undefined): void {
+    this.drawThreats(this.checkGroup, attackers, king)
+    const tile = king && this.tileAt(king)
+    if (!tile) return
+    const disc = new THREE.Mesh(this.markGeometry.disc, this.checkMaterial)
+    disc.rotation.x = -Math.PI / 2
+    disc.position.copy(tile.position).setY((tile.userData.baseY as number) + TILE_HEIGHT / 2 + 0.03)
+    this.checkGroup.add(disc)
+  }
+
+  private drawThreats(
+    group: THREE.Group,
+    attackers: readonly Hex[],
+    target: Hex | undefined,
+  ): void {
+    group.clear()
     const end = target && this.tileAt(target)
     if (!end) return
     const lift = (tile: THREE.Mesh) => (tile.userData.baseY as number) + TILE_HEIGHT / 2 + 0.06
@@ -177,7 +210,7 @@ export class BoardView {
       beam.scale.z = from.distanceTo(to)
       beam.position.lerpVectors(from, to, 0.5)
       beam.lookAt(to)
-      this.threatGroup.add(ring, beam)
+      group.add(ring, beam)
     }
   }
 
@@ -188,6 +221,7 @@ export class BoardView {
     this.markMaterials.deploy.opacity = 0.08 + 0.1 * k
     this.markMaterials.ready.opacity = 0.16 + 0.18 * k
     this.threatMaterial.opacity = 0.6 + 0.4 * k
+    this.checkMaterial.opacity = 0.35 + 0.5 * k
     const height = (this.cursorArrow.userData.height as number | undefined) ?? 2.4
     this.cursorArrow.position.y = height + 0.25 * Math.abs(Math.sin(now / 160))
     this.cursorArrow.rotation.y = now / 400

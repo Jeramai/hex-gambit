@@ -14,6 +14,6 @@ if (!canvas || !ui) throw new Error('missing #stage or #ui')
 
 const game = new Game(canvas, ui)
 const code = matchCodeFromUrl()
-if (code && DUEL_SERVER) game.joinDuel(code)
+if (code && DUEL_SERVER) game.joinDuel(code, { host: false, rulesOnStart: true })
 else game.showTitle()
 if (import.meta.env.DEV) Object.assign(window, { game })

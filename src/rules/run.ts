@@ -1,7 +1,8 @@
 import { type Board, pieceAt } from './board'
+import { dropKeepsKingSafe, hasSafeMove, inCheck, safeMoves } from './check'
 import { type Brain, enemyChoice } from './enemy'
 import { ALL_CELLS, type Hex, row, sameHex } from './hex'
-import { applyMove, type Move, movesFor } from './moves'
+import { applyMove, type Move } from './moves'
 import type { Piece, PieceKind, Side } from './pieces'
 import { createRng, pick, type Rng, shuffle } from './random'
 import { RELICS } from './relics'
@@ -21,7 +22,7 @@ import { type ScoreResult, scoreMove } from './score'
 
 export type Phase = 'round' | 'shop' | 'lost' | 'won'
 
-export type LossReason = 'king' | 'moves'
+export type LossReason = 'king' | 'mate' | 'moves'
 
 export type Card = { readonly id: string; readonly kind: PieceKind }
 
@@ -143,13 +144,13 @@ export class Run {
     const piece: Piece = { id: card.id, kind: card.kind, side: 'player', at, moved: false }
     this.hand = this.hand.filter((c) => c.id !== cardId)
     this.board = [...this.board, piece]
-    return [{ type: 'deploy', piece }]
+    return [{ type: 'deploy', piece }, ...this.stuck()]
   }
 
   legalMoves(pieceId: string): Move[] {
     const piece = this.board.find((p) => p.id === pieceId && p.side === 'player')
     if (this.phase !== 'round' || !piece) return []
-    const moves = movesFor(this.board, piece)
+    const moves = safeMoves(this.board, piece)
     return this.moveFilter ? moves.filter(this.moveFilter) : moves
   }
 
@@ -191,8 +192,7 @@ export class Run {
       }
     }
 
-    if (!this.canAct()) events.push(this.lose('moves'))
-    return events
+    return [...events, ...this.stuck()]
   }
 
   redraw(): boolean {
@@ -205,12 +205,19 @@ export class Run {
 
   canAct(): boolean {
     if (this.phase !== 'round' || this.movesLeft === 0) return false
-    const hasMove = this.board.some(
-      (p) => p.side === 'player' && movesFor(this.board, p).length > 0,
+    if (hasSafeMove(this.board, 'player')) return true
+    const checked = inCheck(this.board, 'player')
+    const cells = this.deployCells().filter(
+      (at) => !checked || dropKeepsKingSafe(this.board, 'player', at),
     )
-    const canDeploy = this.hand.length > 0 && this.deployCells().length > 0
-    const canRedraw = this.redrawsLeft > 0 && this.drawPile.length > 0
-    return hasMove || canDeploy || canRedraw
+    const hasCards = this.hand.length > 0 || (this.redrawsLeft > 0 && this.drawPile.length > 0)
+    return hasCards && cells.length > 0
+  }
+
+  private stuck(): RunEvent[] {
+    if (this.phase !== 'round' || this.canAct()) return []
+    const mated = this.movesLeft > 0 && inCheck(this.board, 'player')
+    return [this.lose(mated ? 'mate' : 'moves')]
   }
 
   buy(offerId: string): boolean {

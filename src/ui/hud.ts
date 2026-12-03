@@ -48,7 +48,7 @@ export class Hud {
     this.roundName.textContent = run.label ?? run.round.name
     this.bossText.textContent = boss?.text ?? ''
     this.bossText.hidden = !boss
-    this.target.textContent = 'Take the king'
+    this.target.textContent = duel ? 'Checkmate' : 'Take the king'
     this.target.hidden = !run.board.some((p) => p.side === 'enemy' && p.kind === 'king')
     this.setScore(score)
     this.moves.textContent = String(run.movesLeft)

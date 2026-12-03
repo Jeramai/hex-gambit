@@ -11,10 +11,13 @@ export const newMatchCode = (): string =>
     '',
   )
 
-export const matchCodeFromUrl = (): string | undefined => {
-  const code = new URLSearchParams(window.location.search).get('duel')?.toUpperCase()
+export const normalizeCode = (raw: string | null | undefined): string | undefined => {
+  const code = raw?.toUpperCase().replace(/[^A-Z0-9]/g, '')
   return code && /^[A-Z0-9]{4,12}$/.test(code) ? code : undefined
 }
+
+export const matchCodeFromUrl = (): string | undefined =>
+  normalizeCode(new URLSearchParams(window.location.search).get('duel'))
 
 export const matchLink = (code: string): string => {
   const url = new URL(window.location.href)

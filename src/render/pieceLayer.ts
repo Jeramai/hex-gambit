@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Board } from '../rules/board'
-import { fromPixel, type Hex, hexKey, onBoard } from '../rules/hex'
+import { type Hex, hexKey, onBoard, sameHex, snapToTarget } from '../rules/hex'
 import type { Piece, PieceKind } from '../rules/pieces'
 import { easeInOut, easeOutBack, tween } from './animate'
 import { worldOf } from './boardView'
@@ -12,6 +12,7 @@ type Entry = { piece: Piece; object: THREE.Group }
 export type CarryEnd = 'place' | 'cancel'
 
 const CARRY_FOOT = 0.5
+const CLEARANCE = 0.15
 
 const heightOf = (object: THREE.Object3D): number => {
   const box = new THREE.Box3().setFromObject(object)
@@ -27,6 +28,10 @@ export class PieceLayer {
   private handoff: THREE.Vector3 | undefined
   private readonly gripPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0))
   private readonly grip = new THREE.Vector3()
+  private alarmId: string | undefined
+  private faded = new Set<string>()
+  private readonly box = new THREE.Box3()
+  private readonly corner = new THREE.Vector3()
 
   constructor(private readonly scene: THREE.Scene) {}
 
@@ -67,14 +72,23 @@ export class PieceLayer {
     if (this.carry) this.carry.object.visible = visible
   }
 
-  carryTo(ray: THREE.Ray): Hex | undefined {
+  carryTo(ray: THREE.Ray, targets: readonly Hex[]): Hex | undefined {
     const carry = this.carry
     if (!carry) return undefined
     this.gripPlane.constant = -(CARRY_FOOT + carry.hang)
     if (!ray.intersectPlane(this.gripPlane, this.grip)) return undefined
-    carry.aim(this.grip)
-    const cell = fromPixel(this.grip.x, this.grip.z)
+    const cell = snapToTarget(this.grip.x, this.grip.z, targets)
+    const below = this.occupantAt(cell)
+    const lift = below ? Math.max(0, heightOf(below.object) + CLEARANCE - CARRY_FOOT) : 0
+    carry.aim(this.grip.clone().setY(this.grip.y + lift))
     return onBoard(cell) ? cell : undefined
+  }
+
+  private occupantAt(cell: Hex): Entry | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.piece.id !== this.carriedId && sameHex(entry.piece.at, cell)) return entry
+    }
+    return undefined
   }
 
   endCarry(end: CarryEnd): void {
@@ -198,8 +212,84 @@ export class PieceLayer {
     }
   }
 
+  uncover(cell: Hex | undefined, camera: THREE.Camera): void {
+    const next = new Set<string>()
+    if (cell) {
+      const ground = worldOf(cell)
+      const spot = ground.clone().project(camera)
+      for (const [id, entry] of this.entries) {
+        if (id === this.carriedId || sameHex(entry.piece.at, cell)) continue
+        if (entry.object.position.z <= ground.z) continue
+        if (this.covers(entry.object, spot, camera)) next.add(id)
+      }
+    }
+    for (const id of this.faded) if (!next.has(id)) this.setFaded(id, false)
+    for (const id of next) if (!this.faded.has(id)) this.setFaded(id, true)
+    this.faded = next
+  }
+
+  private covers(object: THREE.Object3D, spot: THREE.Vector3, camera: THREE.Camera): boolean {
+    this.box.setFromObject(object)
+    const { min, max } = this.box
+    let left = Infinity
+    let right = -Infinity
+    let bottom = Infinity
+    let top = -Infinity
+    for (let i = 0; i < 8; i++) {
+      this.corner
+        .set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z)
+        .project(camera)
+      left = Math.min(left, this.corner.x)
+      right = Math.max(right, this.corner.x)
+      bottom = Math.min(bottom, this.corner.y)
+      top = Math.max(top, this.corner.y)
+    }
+    return spot.x >= left && spot.x <= right && spot.y >= bottom && spot.y <= top
+  }
+
+  private setFaded(id: string, faded: boolean): void {
+    this.entries.get(id)?.object.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return
+      const solid = node.userData.solid as THREE.Material | undefined
+      if (faded && !solid) {
+        const material = (node.material as THREE.Material).clone()
+        material.transparent = true
+        material.opacity = 0.25
+        material.depthWrite = false
+        node.userData.solid = node.material
+        node.material = material
+      } else if (!faded && solid) {
+        ;(node.material as THREE.Material).dispose()
+        node.material = solid
+        delete node.userData.solid
+      }
+    })
+  }
+
+  alarm(id: string | undefined): void {
+    if (id === this.alarmId) return
+    const previous = this.alarmId && this.entries.get(this.alarmId)
+    if (previous) previous.object.rotation.z = 0
+    this.alarmId = id
+  }
+
+  async shake(id: string): Promise<void> {
+    const object = this.entries.get(id)?.object
+    if (!object) return
+    await tween(360, (k) => {
+      object.rotation.z = Math.sin(k * Math.PI * 6) * 0.16 * (1 - k)
+    })
+    object.rotation.z = 0
+  }
+
   idle(dt: number, now: number): void {
     this.carry?.update(dt)
+    const alarmed = this.alarmId !== this.carriedId && this.alarmId
+    const shaking = alarmed && this.entries.get(alarmed)
+    if (shaking) {
+      const t = now % 1100
+      shaking.object.rotation.z = t < 420 ? Math.sin(t / 22) * 0.12 * (1 - t / 420) : 0
+    }
     for (const entry of this.entries.values()) {
       if (entry.piece.side === 'enemy') {
         const phase = entry.piece.at.q * 0.7 + entry.piece.at.r * 0.3

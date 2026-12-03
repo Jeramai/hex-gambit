@@ -1,6 +1,7 @@
 import { type Board, pieceAt } from './board'
+import { dropKeepsKingSafe, hasSafeMove, inCheck, safeMoves } from './check'
 import { ALL_CELLS, type Hex, hex, row, sameHex } from './hex'
-import { applyMove, type Move, movesFor } from './moves'
+import { applyMove, type Move } from './moves'
 import type { Piece, Side } from './pieces'
 import { createRng, shuffle } from './random'
 import { HAND_SIZE, PLAYER_ZONE_ROW, STARTING_DECK } from './rounds'
@@ -14,6 +15,8 @@ export type DuelLast =
   | { readonly type: 'deploy'; readonly by: Side; readonly piece: Piece }
   | { readonly type: 'move'; readonly by: Side; readonly move: Move; readonly promoted: boolean }
 
+export type DuelEnding = 'mate' | 'stalemate'
+
 export type Seat = { readonly hand: readonly Card[]; readonly pile: readonly Card[] }
 
 export type DuelState = {
@@ -21,6 +24,7 @@ export type DuelState = {
   readonly seats: Readonly<Record<Side, Seat>>
   readonly turn: Side
   readonly winner?: Side
+  readonly ending?: DuelEnding
   readonly last?: DuelLast
 }
 
@@ -52,19 +56,24 @@ const inZone = (side: Side, at: Hex): boolean =>
   side === 'player' ? row(at) >= PLAYER_ZONE_ROW : row(at) <= -PLAYER_ZONE_ROW
 
 export const duelDeployCells = (state: DuelState, side: Side): Hex[] =>
-  ALL_CELLS.filter((h) => inZone(side, h) && !pieceAt(state.board, h))
+  ALL_CELLS.filter(
+    (h) => inZone(side, h) && !pieceAt(state.board, h) && dropKeepsKingSafe(state.board, side, h),
+  )
 
 export const duelMoves = (state: DuelState, side: Side, pieceId: string): Move[] => {
   const piece = state.board.find((p) => p.id === pieceId && p.side === side)
-  return piece && !state.winner ? movesFor(state.board, piece) : []
+  return piece && !state.winner ? safeMoves(state.board, piece) : []
 }
 
 const canAct = (state: DuelState, side: Side): boolean =>
-  state.board.some((p) => p.side === side && movesFor(state.board, p).length > 0) ||
+  hasSafeMove(state.board, side) ||
   (state.seats[side].hand.length > 0 && duelDeployCells(state, side).length > 0)
 
-const passIfStuck = (state: DuelState): DuelState =>
-  state.winner || canAct(state, state.turn) ? state : { ...state, turn: other(state.turn) }
+const settle = (state: DuelState, side: Side): DuelState => {
+  const foe = other(side)
+  if (state.winner || canAct(state, foe)) return state
+  return { ...state, winner: side, ending: inCheck(state.board, foe) ? 'mate' : 'stalemate' }
+}
 
 const deploy = (state: DuelState, side: Side, cardId: string, at: Hex): DuelState | undefined => {
   const seat = state.seats[side]
@@ -104,5 +113,5 @@ export const applyDuel = (
     action.type === 'deploy'
       ? deploy(state, side, action.cardId, action.at)
       : move(state, side, action.pieceId, action.to)
-  return next && passIfStuck(next)
+  return next && settle(next, side)
 }

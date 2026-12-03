@@ -63,7 +63,7 @@ const kingSafe = (run: Run): boolean => {
 
 export const TUTORIAL: readonly TutorialStep[] = [
   {
-    text: 'Take their king to win. If your king falls, the run ends. Drop your rook on a glowing cell: placing is free.',
+    text: 'Take their king to win. If they checkmate your king, the run ends. Drop your rook on a glowing cell: placing is free.',
     coach: 'hand',
     setup: (run) => {
       stage(run, {
@@ -91,7 +91,7 @@ export const TUTORIAL: readonly TutorialStep[] = [
     done: (run) => run.phase === 'shop',
   },
   {
-    text: 'Red ring: their rook attacks your king. Move your king off the line. Red dots are unsafe.',
+    text: 'Check: their rook attacks your king. Move your king off the line. You cannot stay in check.',
     setup: (run) => {
       stage(run, {
         board: [MY_KING, enemy('king', -3, -2), enemy('rook', 0, 0)],
@@ -110,7 +110,7 @@ export const TUTORIAL: readonly TutorialStep[] = [
           mine('knight', 0, 3),
           enemy('pawn', 1, 0),
           enemy('king', 3, 1),
-          enemy('rook', 0, -2),
+          enemy('rook', 2, -3),
         ],
       })
       run.moveFilter = (m) => m.capture?.kind === 'pawn'

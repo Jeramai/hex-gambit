@@ -78,7 +78,7 @@ describe('Run', () => {
     expect(run.phase).toBe('round')
   })
 
-  it('ends the run when the enemy takes your king', () => {
+  it('only offers king moves that leave the line of the rook', () => {
     const run = new Run(8)
     const myKing = must(run.board.find((p) => p.side === 'player' && p.kind === 'king'))
     run.board = [
@@ -91,13 +91,9 @@ describe('Run', () => {
         moved: true,
       },
     ]
-    const card = must(run.hand[0])
-    const far = must(run.deployCells().find((h) => h.q !== myKing.at.q))
-    run.deploy(card.id, far)
-    const move = must(run.legalMoves(card.id).find((m) => !m.capture && m.to.q !== myKing.at.q))
-    const events = run.move(card.id, move.to)
-    expect(events.at(-1)).toEqual({ type: 'lost', reason: 'king' })
-    expect(run.phase).toBe('lost')
+    const moves = run.legalMoves(myKing.id)
+    expect(moves.length).toBeGreaterThan(0)
+    expect(moves.some((m) => m.to.q === myKing.at.q)).toBe(false)
   })
 
   it('loses when moves run out before the king falls', () => {

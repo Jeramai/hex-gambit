@@ -1,5 +1,5 @@
 import type { Board } from './board'
-import type { DuelAction, DuelLast, DuelState } from './duel'
+import type { DuelAction, DuelEnding, DuelLast, DuelState } from './duel'
 import { type Hex, hex } from './hex'
 import type { Move } from './moves'
 import type { Piece, Side } from './pieces'
@@ -16,6 +16,7 @@ export type DuelView = {
   readonly yourTurn: boolean
   readonly opponentOnline?: boolean
   readonly youWon?: boolean
+  readonly ending?: DuelEnding
   readonly last?: DuelLast
 }
 
@@ -60,6 +61,7 @@ export const viewFor = (state: DuelState | undefined, seat: Side): DuelView => {
     theirHand: state.seats[flipSide(seat)].hand.length,
     yourTurn: !winner && state.turn === seat,
     ...(winner ? { youWon: winner === seat } : {}),
+    ...(state.ending ? { ending: state.ending } : {}),
     ...(state.last ? { last: flip ? flipLast(state.last) : state.last } : {}),
   }
 }

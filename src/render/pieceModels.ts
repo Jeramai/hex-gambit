@@ -37,18 +37,33 @@ const trimMaterial = (kind: PieceKind, side: Side): THREE.MeshStandardMaterial =
   return material
 }
 
-const lathe = (profile: [number, number][]) =>
+const HEX_SIDES = 6
+const HEX_START = Math.PI / 6
+
+const lathe = (profile: [number, number][], segments = SEGMENTS, start = 0) =>
   new THREE.LatheGeometry(
     profile.map(([x, y]) => new THREE.Vector2(x, y)),
-    SEGMENTS,
+    segments,
+    start,
   )
 
+const footGeometry = lathe(
+  [
+    [0, 0],
+    [0.48, 0],
+    [0.5, 0.1],
+    [0.4, 0.16],
+    [0.36, 0.2],
+    [0, 0.2],
+  ],
+  HEX_SIDES,
+  HEX_START,
+)
+const bandGeometry = new THREE.CylinderGeometry(0.505, 0.505, 0.07, HEX_SIDES, 1, false, HEX_START)
+
 const BASE: [number, number][] = [
-  [0, 0],
-  [0.48, 0],
-  [0.5, 0.1],
-  [0.4, 0.16],
-  [0.36, 0.2],
+  [0, 0.2],
+  [0.3, 0.2],
 ]
 
 const geometries: Record<PieceKind, THREE.BufferGeometry> = {
@@ -137,9 +152,13 @@ export const buildPiece = (kind: PieceKind, side: Side): THREE.Group => {
   const base = new THREE.Mesh(geometries[kind], body)
   base.castShadow = true
   group.add(base)
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.505, 0.505, 0.07, SEGMENTS), trim)
+  const foot = new THREE.Group()
+  const footMesh = new THREE.Mesh(footGeometry, body)
+  footMesh.castShadow = true
+  const band = new THREE.Mesh(bandGeometry, trim)
   band.position.y = 0.06
-  group.add(band)
+  foot.add(footMesh, band)
+  group.add(foot)
   for (const part of PARTS[kind]) {
     const mesh = new THREE.Mesh(part.geometry, part.trim ? trim : body)
     mesh.position.set(...part.at)
@@ -148,6 +167,7 @@ export const buildPiece = (kind: PieceKind, side: Side): THREE.Group => {
     group.add(mesh)
   }
   group.rotation.y = FACING[kind] + (side === 'enemy' ? Math.PI : 0)
+  foot.rotation.y = -group.rotation.y
   group.scale.setScalar(pieceScale(kind))
   return group
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { applyDuel, type DuelState, duelMoves, startDuel } from '../src/rules/duel'
 import { parseClientMessage, toSeat, viewFor } from '../src/rules/duelView'
 import { hex } from '../src/rules/hex'
-import { movesFor } from '../src/rules/moves'
+import { safeMoves } from '../src/rules/check'
 import { HAND_SIZE } from '../src/rules/rounds'
 import { must } from './must'
 
@@ -74,7 +74,7 @@ describe('duel', () => {
       [`${card.kind}@1,4`, 'king@0,5'].sort(),
     )
     for (const piece of own) {
-      const seen = movesFor(view.board, piece).map((m) => `${-m.to.q},${-m.to.r}`)
+      const seen = safeMoves(view.board, piece).map((m) => `${-m.to.q},${-m.to.r}`)
       const real = duelMoves({ ...state, turn: 'enemy' }, 'enemy', piece.id).map(
         (m) => `${m.to.q},${m.to.r}`,
       )

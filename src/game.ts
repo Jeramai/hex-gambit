@@ -6,6 +6,7 @@ import { renderIcons } from './render/icons'
 import { PieceLayer } from './render/pieceLayer'
 import { Stage } from './render/stage'
 import { pieceAt } from './rules/board'
+import { checkers, dropKeepsKingSafe, kingOf } from './rules/check'
 import { type Hex, hexKey, sameHex } from './rules/hex'
 import {
   attackersAfterMove,
@@ -14,7 +15,7 @@ import {
   deployIsUnsafe,
   moveIsUnsafe,
 } from './rules/danger'
-import type { DuelAction } from './rules/duel'
+import type { DuelAction, DuelEnding } from './rules/duel'
 import type { DuelStatus, DuelView } from './rules/duelView'
 import { allMoves } from './rules/moves'
 import { type Piece, PIECE_NAMES, type PieceKind } from './rules/pieces'
@@ -22,11 +23,14 @@ import { dropCanCapture, movesFromDrop } from './rules/preview'
 import { type Card, type LossReason, type Reward, Run, type RunEvent } from './rules/run'
 import { markTutorialSeen, tutorialSeen } from './tutorial/seen'
 import { type StepProgress, TUTORIAL } from './tutorial/steps'
-import { DUEL_SERVER, DuelLink, matchLink, newMatchCode } from './duel/link'
+import { DUEL_SERVER, DuelLink, matchLink, newMatchCode, normalizeCode } from './duel/link'
 import { Coach } from './ui/coach'
 import { el, floatText } from './ui/dom'
 import { type DragSession, onDrag } from './ui/drag'
 import { DragAvatar } from './ui/dragAvatar'
+import { copyText } from './ui/copy'
+import { duelRules } from './ui/duelRules'
+import { type Turn, TurnBanner } from './ui/turnBanner'
 import { PieceLabel } from './ui/pieceLabel'
 import { HandView } from './ui/hand'
 import { Hud } from './ui/hud'
@@ -35,8 +39,26 @@ import { ShopView } from './ui/shop'
 
 type Selection = { type: 'card'; id: string } | { type: 'piece'; id: string } | undefined
 
+const turnOf = (view: DuelView): Turn | undefined => {
+  if (view.status !== 'playing') return undefined
+  if (view.opponentOnline === false) return 'left'
+  return view.yourTurn ? 'yours' : 'theirs'
+}
+
+type DuelEnd = DuelEnding | 'king'
+
+const DUEL_END_TEXT: Record<DuelEnd, { readonly won: string; readonly lost: string }> = {
+  mate: {
+    won: 'Checkmate. Their king has no way out.',
+    lost: 'Checkmate. Your king has no way out.',
+  },
+  stalemate: { won: 'They have no legal move left.', lost: 'You have no legal move left.' },
+  king: { won: 'Their king fell.', lost: 'Your king fell.' },
+}
+
 const LOSS_TEXT: Record<LossReason, string> = {
   king: 'Your king fell.',
+  mate: 'Checkmate. Your king has no way out.',
   moves: 'Out of moves. Their king survived.',
 }
 
@@ -64,7 +86,9 @@ export class Game {
   private duelStatus: DuelStatus | undefined
   private duelLastKey: string | undefined
   private closeDuelOverlay: (() => void) | undefined
+  private rulesOnStart = false
   private readonly avatar: DragAvatar
+  private readonly turnBanner: TurnBanner
   private progress: StepProgress = { captures: 0, deploys: 0, moves: 0 }
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
@@ -75,6 +99,7 @@ export class Game {
     this.icons = renderIcons()
     this.hud = new Hud(ui)
     this.avatar = new DragAvatar(ui)
+    this.turnBanner = new TurnBanner(ui)
     this.hand = new HandView(
       ui,
       this.icons,
@@ -105,30 +130,27 @@ export class Game {
       [
         el('ul', { class: 'rules' }, [
           el('li', {}, ['Take the enemy king before your moves run out.']),
-          el('li', {}, ['Keep your own king safe. If it falls, the run ends.']),
+          el('li', {}, ['You cannot leave your king in check. Checkmate ends the run.']),
           el('li', {}, ['Drop pieces from your hand for free. Every move costs 1.']),
           el('li', {}, ['Captures score Spark x Flame. Score buys relics.']),
         ]),
       ],
       [
-        ...(tutorialSeen()
-          ? [
-              {
-                label: 'How to play',
-                onClick: () => {
-                  close()
-                  void this.startTutorial()
-                },
-              },
-            ]
-          : []),
+        {
+          label: 'How to play',
+          onClick: () => {
+            close()
+            void this.startTutorial()
+          },
+        },
         ...(DUEL_SERVER
           ? [
               {
                 label: 'Play a friend',
+                duel: true,
                 onClick: () => {
                   close()
-                  this.joinDuel(newMatchCode())
+                  this.showDuelMenu()
                 },
               },
             ]
@@ -286,18 +308,21 @@ export class Game {
       [...this.pieces.pickables(), ...this.board.tiles],
       true,
     )
-    const first = hits[0]?.object
-    if (!first) return undefined
-    return this.pieces.hexOfObject(first) ?? (first.userData.hex as Hex | undefined)
+    const cells = hits.flatMap((hit) => {
+      const cell =
+        this.pieces.hexOfObject(hit.object) ?? (hit.object.userData.hex as Hex | undefined)
+      return cell ? [cell] : []
+    })
+    return cells.find((cell) => this.isTarget(cell)) ?? cells[0]
   }
 
   private onPointerMove(event: PointerEvent): void {
     this.hoverAt(this.busy ? undefined : this.hexAt(event), event)
   }
 
-  private carryAt(event: PointerEvent): Hex | undefined {
+  private carryAt(event: PointerEvent, targets: readonly Hex[]): Hex | undefined {
     this.raycaster.setFromCamera(this.stage.ndc(event), this.stage.camera)
-    return this.pieces.carryTo(this.raycaster.ray)
+    return this.pieces.carryTo(this.raycaster.ray, targets)
   }
 
   private dragCard(id: string): DragSession | undefined {
@@ -306,8 +331,9 @@ export class Game {
     this.select({ type: 'card', id })
     this.pieces.carryNew(card.kind)
     this.dragging = true
+    const targets = this.run.deployCells()
     const follow = (e: PointerEvent): Hex | undefined => {
-      const at = this.carryAt(e)
+      const at = this.carryAt(e, targets)
       this.pieces.showCarry(at !== undefined)
       if (at) this.avatar.hide()
       else this.avatar.show(this.icons[card.kind], e.clientX, e.clientY)
@@ -337,21 +363,27 @@ export class Game {
     if (this.busy || this.run.phase !== 'round') return
     const from = this.hexAt(down)
     const own = from && pieceAt(this.run.board, from)
-    if (own?.side !== 'player' || this.run.legalMoves(own.id).length === 0) return
+    if (own?.side !== 'player') return
+    if (this.run.legalMoves(own.id).length === 0) {
+      void this.pieces.shake(own.id)
+      return
+    }
     this.select({ type: 'piece', id: own.id })
     this.pieces.carryPiece(own.id)
     this.dragging = true
+    const targets = this.run.legalMoves(own.id).map((m) => m.to)
     const legal = (at: Hex | undefined) =>
       at !== undefined && this.run.legalMoves(own.id).some((m) => sameHex(m.to, at))
     return {
       move: (e) => {
-        const over = this.carryAt(e)
+        const over = this.carryAt(e, targets)
         this.hoverAt(over, e)
-        this.pieces.showGhost(legal(over) ? own.kind : undefined, over)
+        const empty = over !== undefined && !pieceAt(this.run.board, over)
+        this.pieces.showGhost(legal(over) && empty ? own.kind : undefined, over)
         this.stage.canvas.style.cursor = 'grabbing'
       },
       end: (e) => {
-        const over = this.carryAt(e)
+        const over = this.carryAt(e, targets)
         this.dragging = false
         this.pieces.showGhost(undefined, undefined)
         const placed = over !== undefined && legal(over)
@@ -367,6 +399,8 @@ export class Game {
 
   private hoverAt(at: Hex | undefined, event: PointerEvent): void {
     this.board.hover(at)
+    const reveal = at && (this.dragging || this.isTarget(at)) ? at : undefined
+    this.pieces.uncover(reveal, this.stage.camera)
     const capture = at ? this.captureAt(at) : false
     this.label.show(
       at ? pieceAt(this.run.board, at) : undefined,
@@ -457,6 +491,11 @@ export class Game {
       return
     }
     const own = pieceAt(this.run.board, at)
+    if (own?.side === 'player' && this.run.legalMoves(own.id).length === 0) {
+      void this.pieces.shake(own.id)
+      this.select(undefined)
+      return
+    }
     if (own?.side === 'player' && !(sel?.type === 'piece' && sel.id === own.id)) {
       this.select({ type: 'piece', id: own.id })
       return
@@ -641,10 +680,63 @@ export class Game {
     )
   }
 
-  joinDuel(code: string): void {
+  private showDuelMenu(): void {
+    const field = el('input', {
+      class: 'duel-code-input',
+      placeholder: 'Code',
+      maxlength: 12,
+      autocomplete: 'off',
+      spellcheck: 'false',
+      'aria-label': 'Match code',
+    })
+    const join = () => {
+      const code = normalizeCode(field.value)
+      if (!code) {
+        field.focus()
+        return
+      }
+      close()
+      this.joinDuel(code, { host: false, rulesOnStart: false })
+    }
+    const joinButton = el('button', { class: 'btn code-join', disabled: true, onclick: join }, [
+      'Join',
+    ])
+    field.addEventListener('input', () => {
+      field.value = field.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+      joinButton.disabled = !normalizeCode(field.value)
+    })
+    field.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') join()
+    })
+    const close = showOverlay(
+      'Play a friend',
+      [duelRules(), el('div', { class: 'duel-join' }, [field, joinButton])],
+      [
+        {
+          label: 'Back',
+          onClick: () => {
+            close()
+            this.showTitle()
+          },
+        },
+        {
+          label: 'New match',
+          duel: true,
+          onClick: () => {
+            close()
+            this.joinDuel(newMatchCode(), { host: true, rulesOnStart: false })
+          },
+        },
+      ],
+    )
+    field.focus()
+  }
+
+  joinDuel(code: string, options: { host: boolean; rulesOnStart: boolean }): void {
     const server = DUEL_SERVER
     if (!server) return
     this.leaveDuel()
+    this.rulesOnStart = options.rulesOnStart
     if (this.tutorialStep !== undefined) {
       this.tutorialStep = undefined
       this.coach.hide()
@@ -665,10 +757,11 @@ export class Game {
     })
     this.pieces.sync([])
     this.refresh()
-    this.showLobby(code)
+    this.showLobby(code, options.host)
   }
 
   private leaveDuel(): void {
+    this.turnBanner.show(undefined)
     this.duel?.close()
     this.duel = undefined
     this.duelStatus = undefined
@@ -686,8 +779,8 @@ export class Game {
   private applyDuelView(view: DuelView): void {
     const run = this.run
     run.phase = view.status === 'playing' ? 'round' : 'lost'
-    run.label = view.yourTurn ? 'Your turn' : 'Their turn'
-    if (view.opponentOnline === false && view.status === 'playing') run.label = 'Opponent left'
+    run.label = 'Duel'
+    this.turnBanner.show(turnOf(view))
     run.board = view.board
     run.hand = [...view.hand]
     run.drawPile = Array.from(
@@ -698,7 +791,7 @@ export class Game {
     run.movesLeft = 99
     run.relics = []
     run.enemyReplies = false
-    run.deployFilter = undefined
+    run.deployFilter = (at) => dropKeepsKingSafe(run.board, 'player', at)
     run.moveFilter = undefined
     this.busy = !view.yourTurn
   }
@@ -723,6 +816,8 @@ export class Game {
       this.pieces.sync([])
       this.refresh()
       await Promise.all(view.board.map((p, i) => this.pieces.drop(p, i * 70)))
+      if (this.rulesOnStart) this.showDuelRules()
+      this.rulesOnStart = false
     } else if (theirs && last) {
       this.busy = true
       this.selection = undefined
@@ -737,40 +832,64 @@ export class Game {
     this.pieces.sync(this.run.board)
     this.selection = undefined
     this.refresh()
-    if (view.status === 'over' && previous !== 'over') this.showDuelEnd(view.youWon === true)
+    if (view.status === 'over' && previous !== 'over') {
+      this.showDuelEnd(view.youWon === true, view.ending ?? 'king')
+    }
   }
 
-  private showLobby(code: string): void {
-    const link = matchLink(code)
-    const field = el('input', { class: 'duel-link', value: link, readonly: true })
+  private showDuelRules(): void {
     this.closeDuelOverlay = showOverlay(
-      'Play a friend',
-      ['Send this link to a friend. The match starts when they open it.', field],
+      'Duel',
+      [duelRules()],
       [
         {
-          label: 'Cancel',
-          onClick: () => {
-            this.leaveDuel()
-            this.showTitle()
-          },
-        },
-        {
-          label: 'Copy link',
+          label: 'Play',
           primary: true,
           onClick: () => {
-            field.select()
-            void navigator.clipboard?.writeText(link)
+            this.closeDuelOverlay?.()
+            this.closeDuelOverlay = undefined
           },
         },
       ],
     )
   }
 
-  private showDuelEnd(won: boolean): void {
+  private showLobby(code: string, host: boolean): void {
+    const link = matchLink(code)
+    const field = el('input', { class: 'duel-link', value: link, readonly: true })
+    const body = host
+      ? ['Send the code or the link to a friend.', el('div', { class: 'duel-code' }, [code]), field]
+      : [`Joining match ${code}.`]
+    this.closeDuelOverlay = showOverlay(host ? 'Waiting for a friend' : 'Joining', body, [
+      {
+        label: 'Cancel',
+        onClick: () => {
+          this.leaveDuel()
+          this.showTitle()
+        },
+      },
+      ...(host
+        ? [
+            {
+              label: 'Copy link',
+              primary: true,
+              onClick: (button: HTMLButtonElement) => {
+                void copyText(link, field).then((copied) => {
+                  button.textContent = copied ? 'Copied' : 'Select and copy'
+                })
+              },
+            },
+          ]
+        : []),
+    ])
+  }
+
+  private showDuelEnd(won: boolean, ending: DuelEnd): void {
     if (won) this.effects.burst(new THREE.Vector3(0, 0, 0), 80, 2)
+    const text = DUEL_END_TEXT[ending]
     this.closeDuelOverlay = showOverlay(
       won ? 'You win' : 'You lose',
-      [won ? 'Their king fell.' : 'Your king fell.'],
+      [won ? text.won : text.lost],
       [
         {
           label: 'Leave',
@@ -790,6 +909,7 @@ export class Game {
 
   private duelLost(): void {
     if (!this.duel) return
+    this.turnBanner.show(undefined)
     this.duel = undefined
     this.duelStatus = undefined
     this.closeDuelOverlay?.()
@@ -809,7 +929,20 @@ export class Game {
     )
   }
 
+  private showCheck(): void {
+    const live = this.run.phase === 'round' && !this.busy
+    const attackers = live ? checkers(this.run.board, 'player') : []
+    const king = attackers.length > 0 ? kingOf(this.run.board, 'player') : undefined
+    this.board.showCheck(
+      attackers.map((p) => p.at),
+      king?.at,
+    )
+    this.pieces.alarm(king?.id)
+    this.turnBanner.check(king !== undefined)
+  }
+
   private refresh(): void {
+    this.pieces.uncover(undefined, this.stage.camera)
     this.hoverKey = undefined
     this.board.setCursor(undefined, 0)
     this.board.showThreats([], undefined)
@@ -822,6 +955,7 @@ export class Game {
       this.busy,
       this.duel !== undefined,
     )
+    this.showCheck()
     const marks: { at: Hex; kind: MarkKind }[] = []
     if (this.run.phase === 'round' && !this.busy) {
       for (const m of allMoves(this.run.board, 'enemy')) {

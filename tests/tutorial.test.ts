@@ -68,10 +68,10 @@ describe('tutorial', () => {
     expect(step(3).done(run, { ...none, moves: 1 })).toBe(true)
   })
 
-  it('4: loses the king when it stays in the line', () => {
+  it('4: does not let the king stay in the line', () => {
     step(3).setup(run)
-    const events = run.move(myKing(run).id, hex(0, 4))
-    expect(events.at(-1)).toEqual({ type: 'lost', reason: 'king' })
+    expect(run.move(myKing(run).id, hex(0, 4))).toEqual([])
+    expect(run.legalMoves(myKing(run).id).length).toBeGreaterThan(0)
   })
 
   it('5: rewards Fork and Check for the knight capture', () => {
