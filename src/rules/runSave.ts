@@ -34,6 +34,7 @@ const isOffer = (value: unknown): value is Offer => {
   const offer = value as Record<string, unknown> | null
   if (typeof offer !== 'object' || offer === null) return false
   if (typeof offer.id !== 'string' || !isCount(offer.cost)) return false
+  if (offer.sold !== undefined && typeof offer.sold !== 'boolean') return false
   if (offer.type === 'relic')
     return typeof offer.relicId === 'string' && RELIC_IDS.has(offer.relicId)
   return offer.type === 'piece' && KINDS.includes(offer.kind as PieceKind)

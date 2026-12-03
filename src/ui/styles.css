@@ -783,6 +783,15 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
   font-variant-numeric: tabular-nums;
 }
 
+.offer.sold > :not(.price) {
+  opacity: 0.35;
+}
+
+.offer.sold .btn.price {
+  background: var(--deep);
+  color: var(--muted);
+}
+
 .overlay.is-menu .modal {
   max-width: 440px;
   rotate: 1deg;

@@ -27,9 +27,10 @@ export type LossReason = 'king' | 'mate' | 'moves'
 
 export type Card = { readonly id: string; readonly kind: PieceKind }
 
-export type Offer =
+export type Offer = (
   | { readonly id: string; readonly type: 'relic'; readonly relicId: string; readonly cost: number }
   | { readonly id: string; readonly type: 'piece'; readonly kind: PieceKind; readonly cost: number }
+) & { readonly sold?: boolean }
 
 export type Reward = {
   readonly base: number
@@ -310,7 +311,7 @@ export class Run {
 
   buy(offerId: string): boolean {
     const offer = this.offers.find((o) => o.id === offerId)
-    if (this.phase !== 'shop' || !offer || offer.cost > this.embers) return false
+    if (this.phase !== 'shop' || !offer || offer.sold || offer.cost > this.embers) return false
     if (offer.type === 'relic') {
       if (this.relics.length >= MAX_RELICS) return false
       this.relics = [...this.relics, offer.relicId]
@@ -318,7 +319,7 @@ export class Run {
       this.deck = [...this.deck, this.card(offer.kind)]
     }
     this.embers -= offer.cost
-    this.offers = this.offers.filter((o) => o.id !== offerId)
+    this.offers = this.offers.map((o) => (o.id === offerId ? { ...o, sold: true } : o))
     return true
   }
 

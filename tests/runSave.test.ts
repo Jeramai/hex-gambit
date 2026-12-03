@@ -38,7 +38,7 @@ describe('run save', () => {
     const run = midRun()
     run.phase = 'shop'
     run.offers = [
-      { id: 'offer-1', type: 'piece', kind: 'rook', cost: 6 },
+      { id: 'offer-1', type: 'piece', kind: 'rook', cost: 6, sold: true },
       { id: 'offer-2', type: 'relic', relicId: must(RELICS[1]).id, cost: 5 },
     ]
     run.rerollCost = 3

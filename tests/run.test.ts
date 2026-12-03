@@ -167,6 +167,9 @@ describe('Run', () => {
     run.embers = 99
     const offer = must(run.offers[0])
     expect(run.buy(offer.id)).toBe(true)
+    expect(run.offers).toHaveLength(3)
+    expect(run.offers[0]?.sold).toBe(true)
+    expect(run.buy(offer.id)).toBe(false)
     run.leaveShop()
     expect(run.roundIndex).toBe(1)
     expect(run.phase).toBe('round')

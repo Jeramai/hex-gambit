@@ -58,21 +58,22 @@ export class ShopView {
       'button',
       {
         class: 'btn price',
-        disabled: offer.cost > run.embers || relicsFull,
+        disabled: offer.sold || offer.cost > run.embers || relicsFull,
         onclick: () => onBuy(offer.id),
       },
-      [`${offer.cost}`],
+      [offer.sold ? 'Sold' : `${offer.cost}`],
     )
+    const card = offer.sold ? 'offer sold' : 'offer'
     if (offer.type === 'relic') {
       const relic = relicById(offer.relicId)
-      return el('div', { class: 'offer', style: `--relic:${relic.color}` }, [
+      return el('div', { class: card, style: `--relic:${relic.color}` }, [
         el('i', { class: 'gem' }),
         el('h2', {}, [relic.name]),
         el('p', {}, [relic.text]),
         buy,
       ])
     }
-    return el('div', { class: 'offer is-piece' }, [
+    return el('div', { class: `${card} is-piece` }, [
       el('img', { src: this.icons[offer.kind], alt: '' }),
       el('h2', {}, [PIECE_NAMES[offer.kind]]),
       el('p', {}, [PIECE_HELP[offer.kind]]),
