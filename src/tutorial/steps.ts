@@ -47,6 +47,8 @@ const stage = (run: Run, scene: Scene): void => {
   run.score = 0
   run.enemyReplies = scene.enemyReplies ?? false
   run.waiting = []
+  run.deployedThisTurn = false
+  run.redrewThisTurn = false
   run.brain = GREEDY
   run.movesLeft = scene.moves ?? 9
   run.deployFilter = undefined

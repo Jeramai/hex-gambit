@@ -36,6 +36,18 @@ describe('Run', () => {
     expect(run.redraw()).toBe(run.phase === 'round')
   })
 
+  it('shuffles the hand back into the pile on a redraw', () => {
+    const run = new Run(3)
+    const cards = () => [...run.hand, ...run.drawPile].map((c) => c.id).sort()
+    const before = cards()
+    expect(run.redraw()).toBe(true)
+    expect(cards()).toEqual(before)
+    expect(run.hand).toHaveLength(HAND_SIZE)
+    expect(run.redraw()).toBe(true)
+    expect(cards()).toEqual(before)
+    expect(run.redraw()).toBe(false)
+  })
+
   it('spends a move and lets the enemy answer', () => {
     const run = new Run(3)
     const card = run.hand.find((c) => c.kind === 'pawn') ?? must(run.hand[0])
@@ -84,9 +96,10 @@ describe('Run', () => {
     const run = new Run(3)
     run.roundIndex = ROUNDS.findIndex((r) => (r.boss?.dropCost ?? 0) > 0)
     run.startRound()
+    run.board = run.board.filter((p) => p.side === 'player' || p.kind === 'king')
     const start = run.movesLeft
     run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
-    run.endTurn()
+    expect(run.endTurn()[0]).toEqual({ type: 'pass' })
     expect(run.movesLeft).toBe(start - 1)
   })
 
@@ -96,6 +109,27 @@ describe('Run', () => {
     expect(run.endTurn()).toEqual([])
     run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
     expect(run.canEndTurn()).toBe(true)
+  })
+
+  it('ends the turn after a redraw for one move', () => {
+    const run = new Run(3)
+    expect(run.redraw()).toBe(true)
+    expect(run.canEndTurn()).toBe(true)
+    const events = run.endTurn()
+    expect(events[0]).toEqual({ type: 'pass' })
+    expect(run.movesLeft).toBe(must(ROUNDS[0]).moves - 1)
+    expect(run.canEndTurn()).toBe(false)
+  })
+
+  it('charges a move to end the turn after only a redraw on a round with a drop cost', () => {
+    const run = new Run(3)
+    run.roundIndex = ROUNDS.findIndex((r) => (r.boss?.dropCost ?? 0) > 0)
+    run.startRound()
+    run.board = run.board.filter((p) => p.side === 'player' || p.kind === 'king')
+    const start = run.movesLeft
+    run.redraw()
+    expect(run.endTurn()[0]).toEqual({ type: 'pass' })
+    expect(run.movesLeft).toBe(start - 1)
   })
 
   it('does not end the turn while the king is in check', () => {
