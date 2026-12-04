@@ -104,7 +104,9 @@ export class Game {
   private tutorialStep: number | undefined
   private dragging = false
   private framedFor: string | undefined
-  private lastTap: { at: number; x: number; y: number; zoom: number } | undefined
+  private lastTap:
+    | { at: number; x: number; y: number; zoom: number; selection: Selection }
+    | undefined
   private dragTick: ((dt: number) => void) | undefined
   private readonly pinch: { readonly active: () => boolean }
   private duel: DuelLink | undefined
@@ -137,7 +139,7 @@ export class Game {
       (id) => this.selectCard(id),
       () => this.redraw(),
       () => this.endTurn(),
-      (id) => this.dragCard(id),
+      (id, down) => this.dragCard(id, down),
     )
     this.shop = new ShopView(this.icons)
     this.coach = new Coach(() => this.skipTutorial())
@@ -158,6 +160,7 @@ export class Game {
     new ResizeObserver(reframe).observe(this.hud.node)
     new ResizeObserver(reframe).observe(this.hand.node)
     new ResizeObserver(reframe).observe(this.coach.node)
+    new ResizeObserver(reframe).observe(this.hud.relics)
     window.addEventListener('resize', reframe)
     PHONE.addEventListener('change', reframe)
     canvas.addEventListener('pointermove', (e) => this.onPointerMove(e))
@@ -426,7 +429,7 @@ export class Game {
 
   private reframe(): void {
     const hud = this.hud.node.getBoundingClientRect()
-    const below = [this.hand.node, this.coach.node]
+    const below = [this.hand.node, this.coach.node, this.hud.relics]
       .map((node) => node.getBoundingClientRect())
       .filter((rect) => rect.height > 0)
     const floor = Math.min(window.innerHeight, ...below.map((rect) => rect.top))
@@ -456,19 +459,30 @@ export class Game {
 
   /** A second quick tap on an empty spot switches between the whole board and your side. */
   private doubleTap(event: MouseEvent, at: Hex | undefined): boolean {
-    const tap = { at: event.timeStamp, x: event.clientX, y: event.clientY, zoom: this.stage.zoom }
+    const tap = {
+      at: event.timeStamp,
+      x: event.clientX,
+      y: event.clientY,
+      zoom: this.stage.zoom,
+      selection: this.selection,
+    }
     const prev = this.lastTap
     this.lastTap = tap
     if (!this.stage.zoomable || !prev || (at && this.isActionable(at))) return false
     const quick = tap.at - prev.at < DOUBLE_TAP_MS
     if (!quick || Math.hypot(tap.x - prev.x, tap.y - prev.y) > DOUBLE_TAP_PX) return false
     this.lastTap = undefined
+    this.freeFrame()
+    this.select(this.stillThere(prev.selection))
     if (prev.zoom > 1.05) this.stage.focusAll()
-    else {
-      this.freeFrame()
-      this.autoFrame()
-    }
     return true
+  }
+
+  private stillThere(selection: Selection): Selection {
+    if (selection?.type === 'card')
+      return this.run.hand.some((c) => c.id === selection.id) ? selection : undefined
+    const id = selection?.id
+    return this.run.board.some((p) => p.id === id && p.side === 'player') ? selection : undefined
   }
 
   private hexAt(event: PointerEvent | MouseEvent, throughPieces = true): Hex | undefined {
@@ -500,9 +514,13 @@ export class Game {
     return this.pieces.carryTo(this.raycaster.ray, targets)
   }
 
-  private dragCard(id: string): DragSession | undefined {
+  private canStartDrag(down: PointerEvent): boolean {
+    return down.isPrimary && !this.dragging && !this.pinch.active()
+  }
+
+  private dragCard(id: string, down: PointerEvent): DragSession | undefined {
     const card = this.run.hand.find((c) => c.id === id)
-    if (this.busy || this.run.phase !== 'round' || !card) return
+    if (this.busy || this.run.phase !== 'round' || !card || !this.canStartDrag(down)) return
     this.dragging = true
     this.select({ type: 'card', id })
     this.pieces.carryNew(card.kind)
@@ -541,11 +559,12 @@ export class Game {
   }
 
   private dragPiece(down: PointerEvent): DragSession | undefined {
-    if (this.busy || this.run.phase !== 'round') return
+    if (this.busy || this.run.phase !== 'round' || !this.canStartDrag(down)) return
     const from = this.hexAt(down, false)
     const own = from && pieceAt(this.run.board, from)
     if (own?.side !== 'player') return
-    if (this.run.legalMoves(own.id).length === 0) {
+    const moves = this.run.legalMoves(own.id)
+    if (moves.length === 0) {
       sfx.deny()
       void this.pieces.shake(own.id)
       return
@@ -553,9 +572,8 @@ export class Game {
     this.dragging = true
     this.select({ type: 'piece', id: own.id })
     this.pieces.carryPiece(own.id)
-    const targets = this.run.legalMoves(own.id).map((m) => m.to)
-    const legal = (at: Hex | undefined) =>
-      at !== undefined && this.run.legalMoves(own.id).some((m) => sameHex(m.to, at))
+    const targets = moves.map((m) => m.to)
+    const legal = (at: Hex | undefined) => at !== undefined && targets.some((h) => sameHex(h, at))
     const show = (e: PointerEvent) => {
       const over = this.carryAt(e, targets)
       this.hoverAt(over, e)
@@ -594,7 +612,8 @@ export class Game {
     let vel = { x: 0, y: 0 }
     let armed = false
     const spots = targets.map(worldOf)
-    this.dragTick = (dt) => {
+    let shown = ''
+    const tick = (dt: number) => {
       if (!last || !this.stage.zoomable) return
       armed ||= this.stage.inRoom(last.clientX, last.clientY)
       if (armed) this.stage.nudge(last.clientX, last.clientY, dt)
@@ -605,8 +624,13 @@ export class Game {
       }
       const decay = Math.exp(-dt * LEAD_DECAY)
       vel = { x: vel.x * decay, y: vel.y * decay }
+      const { left, top, right } = this.stage.camera
+      const camera = `${left},${top},${right}`
+      if (camera === shown) return
+      shown = camera
       show(last)
     }
+    this.dragTick = tick
     return {
       see: (e) => {
         if (last) {
@@ -617,7 +641,7 @@ export class Game {
         last = e
       },
       stop: () => {
-        this.dragTick = undefined
+        if (this.dragTick === tick) this.dragTick = undefined
       },
     }
   }

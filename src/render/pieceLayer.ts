@@ -122,8 +122,8 @@ export class PieceLayer {
       object.position.lerpVectors(start, home, k)
       object.position.y = start.y * (1 - k * k)
     })
-    const size = pieceScale(piece.kind)
     await tween(160, (k) => {
+      const size = pieceScale(piece.kind)
       object.scale.set(
         size + 0.25 * Math.sin(Math.PI * k),
         size - 0.3 * Math.sin(Math.PI * k),

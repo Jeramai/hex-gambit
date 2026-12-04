@@ -17,13 +17,13 @@ export class HandView {
     private readonly onSelect: (cardId: string) => void,
     onRedraw: () => void,
     onEndTurn: () => void,
-    onCardDrag: (cardId: string) => DragSession | undefined,
+    onCardDrag: (cardId: string, down: PointerEvent) => DragSession | undefined,
   ) {
     this.redraw.addEventListener('click', onRedraw)
     this.endTurn.addEventListener('click', onEndTurn)
     onDrag(this.cards, (down) => {
       const id = (down.target as Element).closest<HTMLElement>('[data-card-id]')?.dataset.cardId
-      return id ? onCardDrag(id) : undefined
+      return id ? onCardDrag(id, down) : undefined
     })
     this.node = el('footer', { class: 'hand' }, [
       this.cards,

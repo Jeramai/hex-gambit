@@ -1002,6 +1002,7 @@ body[data-screen="title"] :is(.hud, .relics, .hand, .menu-btn) {
     top: auto;
     bottom: calc(160px + env(safe-area-inset-bottom));
     right: 8px;
+    flex-direction: row;
   }
 
   .relic span {

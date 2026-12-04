@@ -16,7 +16,7 @@ export class Hud {
   private readonly tally = el('ul', { class: 'tally' })
   private readonly moves = el('b')
   private readonly embers = el('b')
-  private readonly relics = el('div', { class: 'relics' })
+  readonly relics = el('div', { class: 'relics' })
   private readonly stats: HTMLElement
   private readonly scorePanel: HTMLElement
   readonly node: HTMLElement
