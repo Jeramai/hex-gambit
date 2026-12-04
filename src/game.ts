@@ -51,6 +51,9 @@ const FRAME_GAP = 8
 const TOUCH = window.matchMedia('(pointer: coarse)')
 const SNAP_REACH = 0.6
 const REST_ZOOM = 1.35
+const LEAD_S = 0.35
+const LEAD_SPEED = 120
+const LEAD_DECAY = 8
 const CLOSE_ZOOM = 1.8
 const PHONE_PIECES = 1.2
 const DOUBLE_TAP_MS = 320
@@ -102,6 +105,7 @@ export class Game {
   private dragging = false
   private framedFor: string | undefined
   private lastTap: { at: number; x: number; y: number; zoom: number } | undefined
+  private dragTick: ((dt: number) => void) | undefined
   private readonly pinch: { readonly active: () => boolean }
   private duel: DuelLink | undefined
   private duelQueue: Promise<void> = Promise.resolve()
@@ -148,6 +152,7 @@ export class Game {
       if (this.onTitle) this.board.spin(dt)
       this.board.pulse(now)
       this.pieces.idle(dt, now)
+      this.dragTick?.(dt)
     })
     const reframe = () => this.reframe()
     new ResizeObserver(reframe).observe(this.hud.node)
@@ -509,12 +514,18 @@ export class Game {
       else this.avatar.show(this.icons[card.kind], e.clientX, e.clientY)
       return at
     }
+    const show = (e: PointerEvent) => {
+      this.hoverAt(follow(e), e)
+      this.stage.canvas.style.cursor = 'grabbing'
+    }
+    const steer = this.steerDrag(targets, show)
     return {
       move: (e) => {
-        this.hoverAt(follow(e), e)
-        this.stage.canvas.style.cursor = 'grabbing'
+        steer.see(e)
+        show(e)
       },
       end: (e) => {
+        steer.stop()
         const at = follow(e)
         this.avatar.hide()
         this.dragging = false
@@ -545,15 +556,21 @@ export class Game {
     const targets = this.run.legalMoves(own.id).map((m) => m.to)
     const legal = (at: Hex | undefined) =>
       at !== undefined && this.run.legalMoves(own.id).some((m) => sameHex(m.to, at))
+    const show = (e: PointerEvent) => {
+      const over = this.carryAt(e, targets)
+      this.hoverAt(over, e)
+      const empty = over !== undefined && !pieceAt(this.run.board, over)
+      this.pieces.showGhost(legal(over) && empty ? own.kind : undefined, over)
+      this.stage.canvas.style.cursor = 'grabbing'
+    }
+    const steer = this.steerDrag(targets, show)
     return {
       move: (e) => {
-        const over = this.carryAt(e, targets)
-        this.hoverAt(over, e)
-        const empty = over !== undefined && !pieceAt(this.run.board, over)
-        this.pieces.showGhost(legal(over) && empty ? own.kind : undefined, over)
-        this.stage.canvas.style.cursor = 'grabbing'
+        steer.see(e)
+        show(e)
       },
       end: (e) => {
+        steer.stop()
         const over = this.carryAt(e, targets)
         this.dragging = false
         this.pieces.showGhost(undefined, undefined)
@@ -566,6 +583,60 @@ export class Game {
         this.hoverAt(undefined, e)
       },
     }
+  }
+
+  /** While a drag runs on a phone, leads the camera to the cell the finger heads for. */
+  private steerDrag(
+    targets: readonly Hex[],
+    show: (e: PointerEvent) => void,
+  ): { see: (e: PointerEvent) => void; stop: () => void } {
+    let last: PointerEvent | undefined
+    let vel = { x: 0, y: 0 }
+    let armed = false
+    const spots = targets.map(worldOf)
+    this.dragTick = (dt) => {
+      if (!last || !this.stage.zoomable) return
+      armed ||= this.stage.inRoom(last.clientX, last.clientY)
+      if (armed) this.stage.nudge(last.clientX, last.clientY, dt)
+      if (Math.hypot(vel.x, vel.y) > LEAD_SPEED) {
+        const ahead = { x: last.clientX + vel.x * LEAD_S, y: last.clientY + vel.y * LEAD_S }
+        const goal = this.nearestOnScreen(spots, ahead)
+        if (goal) this.stage.reveal([goal])
+      }
+      const decay = Math.exp(-dt * LEAD_DECAY)
+      vel = { x: vel.x * decay, y: vel.y * decay }
+      show(last)
+    }
+    return {
+      see: (e) => {
+        if (last) {
+          const t = Math.max(0.008, (e.timeStamp - last.timeStamp) / 1000)
+          const step = { x: (e.clientX - last.clientX) / t, y: (e.clientY - last.clientY) / t }
+          vel = { x: vel.x * 0.6 + step.x * 0.4, y: vel.y * 0.6 + step.y * 0.4 }
+        }
+        last = e
+      },
+      stop: () => {
+        this.dragTick = undefined
+      },
+    }
+  }
+
+  private nearestOnScreen(
+    spots: readonly THREE.Vector3[],
+    at: { x: number; y: number },
+  ): THREE.Vector3 | undefined {
+    let best: THREE.Vector3 | undefined
+    let bestGap = Number.POSITIVE_INFINITY
+    for (const spot of spots) {
+      const p = this.stage.toScreen(spot)
+      const gap = Math.hypot(p.x - at.x, p.y - at.y)
+      if (gap < bestGap) {
+        best = spot
+        bestGap = gap
+      }
+    }
+    return best
   }
 
   private hoverAt(at: Hex | undefined, event: PointerEvent): void {
@@ -790,7 +861,7 @@ export class Game {
           if (event.by === 'enemy') {
             this.stage.reveal([worldOf(move.piece.at), worldOf(move.to)])
             await wait(220)
-          }
+          } else this.followMove(move.to)
           sfx.move(event.by === 'enemy')
           await this.pieces.hop(move.piece.id, move.to, move.piece.kind === 'knight' ? 2.4 : 0.8)
           const spot = worldOf(move.to)
@@ -1201,17 +1272,27 @@ export class Game {
     const key = sel ? `${sel.type}:${sel.id}` : 'rest'
     if (key === this.framedFor) return
     this.framedFor = key
-    if (this.dragging) return
     const piece = sel?.type === 'piece' ? this.run.board.find((p) => p.id === sel.id) : undefined
     if (piece) {
-      const reach = [piece.at, ...this.run.legalMoves(piece.id).map((m) => m.to)].map(worldOf)
-      if (this.stage.held) this.stage.reveal(reach)
-      else this.stage.focus(reach, REST_ZOOM, CLOSE_ZOOM)
+      const reach = [piece.at, ...this.run.legalMoves(piece.id).map((m) => m.to)]
+      this.stage.focus(reach.map(worldOf), REST_ZOOM, CLOSE_ZOOM)
       return
     }
-    if (this.stage.held) return
+    if (this.dragging || this.stage.held) return
+    this.stage.focus(this.restSpots(), REST_ZOOM, REST_ZOOM)
+  }
+
+  private restSpots(): THREE.Vector3[] {
     const mine = this.run.board.filter((p) => p.side === 'player').map((p) => p.at)
-    this.stage.focus([...mine, ...this.run.deployCells()].map(worldOf), REST_ZOOM, REST_ZOOM)
+    return [...mine, ...this.run.deployCells()].map(worldOf)
+  }
+
+  /** After your move, shows the piece in its new cell together with your side. */
+  private followMove(to: Hex): void {
+    if (!this.stage.zoomable) return
+    this.framedFor = 'rest'
+    this.stage.focus(this.restSpots(), REST_ZOOM, REST_ZOOM)
+    this.stage.reveal([worldOf(to)])
   }
 
   private refresh(): void {

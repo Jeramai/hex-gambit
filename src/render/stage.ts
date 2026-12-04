@@ -22,10 +22,18 @@ const WIDE_HOME = new THREE.Vector3(0, 20, 18.6)
 // Phones have spare height but not width, so a steeper view makes cells taller.
 const TALL_HOME = new THREE.Vector3(0, 24, 14.2)
 const MAX_ZOOM = 2.4
-const PAN_SLACK = 2.6
+const PAN_SLACK = 4.2
 const SLACK_ZOOM = 1.35
 const EASE_RATE = 9
 const FOCUS_PAD = 1.1
+const EDGE_PX = 44
+const EDGE_SPEED = 420
+
+const edgePush = (p: number, low: number, high: number) => {
+  if (p < low + EDGE_PX) return Math.min(1, (low + EDGE_PX - p) / EDGE_PX)
+  if (p > high - EDGE_PX) return -Math.min(1, (p - high + EDGE_PX) / EDGE_PX)
+  return 0
+}
 
 const closeTo = (a: View, b: View) =>
   Math.abs(a.zoom - b.zoom) < 0.002 && Math.abs(a.cx - b.cx) < 0.01 && Math.abs(a.cy - b.cy) < 0.01
@@ -109,12 +117,33 @@ export class Stage {
     if (!this.framing || !this.view) return
     this.manual = true
     this.view = this.goal = zoomAround(this.view, factor, { x, y }, this.framing)
+    this.applyView(this.view)
   }
 
   panBy(dx: number, dy: number): void {
     if (!this.framing || !this.view) return
     this.manual = true
     this.view = this.goal = panView(this.view, dx, dy, this.framing)
+    this.applyView(this.view)
+  }
+
+  /** True when the point is inside the free area, clear of the edge zones. */
+  inRoom(x: number, y: number): boolean {
+    if (!this.framing) return false
+    const { room } = this.framing
+    return edgePush(x, room.x, room.x + room.w) === 0 && edgePush(y, room.y, room.y + room.h) === 0
+  }
+
+  /** Pans toward a finger that holds near the edge of the free area. */
+  nudge(x: number, y: number, dt: number): void {
+    if (!this.framing || !this.view || !this.goal) return
+    const { room } = this.framing
+    const dx = edgePush(x, room.x, room.x + room.w) * EDGE_SPEED * dt
+    const dy = edgePush(y, room.y, room.y + room.h) * EDGE_SPEED * dt
+    if (dx === 0 && dy === 0) return
+    this.view = panView(this.view, dx, dy, this.framing)
+    this.goal = panView(this.goal, dx, dy, this.framing)
+    this.applyView(this.view)
   }
 
   kick(amount: number): void {
