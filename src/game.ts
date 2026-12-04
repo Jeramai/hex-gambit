@@ -860,7 +860,7 @@ export class Game {
 
   private nextSelection(events: readonly RunEvent[]): Selection {
     if (this.run.phase !== 'round') return undefined
-    const placed = events.some((e) => e.type === 'deploy')
+    const placed = events.some((e) => e.type === 'deploy' || e.type === 'refill')
     const onBoard = this.run.board.some((p) => p.side === 'player')
     if (placed || !onBoard) return this.firstCard()
     return undefined
@@ -926,6 +926,9 @@ export class Game {
           break
         case 'pass':
           sfx.turn()
+          break
+        case 'refill':
+          sfx.select()
           break
         case 'won':
           await wait(300)

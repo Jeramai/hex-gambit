@@ -53,6 +53,7 @@ export type RunEvent =
   | { readonly type: 'lost'; readonly reason: LossReason }
   | { readonly type: 'won' }
   | { readonly type: 'pass' }
+  | { readonly type: 'refill' }
 
 export const PIECE_COST: Record<PieceKind, number> = {
   pawn: 2,
@@ -79,6 +80,7 @@ export class Run {
   redrawsLeft = 0
   deployedThisTurn = false
   waiting: readonly string[] = []
+  refilled = false
   score = 0
   streak = 0
   relics: string[] = []
@@ -166,6 +168,7 @@ export class Run {
     this.redrawsLeft = REDRAWS
     this.deployedThisTurn = false
     this.waiting = []
+    this.refilled = false
     this.board = [
       {
         id: `king-${this.roundIndex}`,
@@ -264,12 +267,21 @@ export class Run {
 
   private enemyReply(): RunEvent[] {
     const reply = this.enemyReplies ? enemyChoice(this.board, this.rng, this.brain) : undefined
-    if (!reply) return this.stuck()
+    if (!reply) return [...this.refill(), ...this.stuck()]
     const answered = applyMove(this.board, reply)
     this.board = answered.board
     const event: RunEvent = { type: 'move', by: 'enemy', move: reply, promoted: answered.promoted }
     if (reply.capture?.kind === 'king') return [event, this.lose('king')]
-    return [event, ...this.stuck()]
+    return [event, ...this.refill(), ...this.stuck()]
+  }
+
+  // Once per round, a new turn deals a fresh hand after the last card; it costs no redraw.
+  private refill(): RunEvent[] {
+    const empty = this.hand.length === 0 && this.drawPile.length > 0
+    if (!this.enemyReplies || this.refilled || !empty) return []
+    this.refilled = true
+    this.draw()
+    return [{ type: 'refill' }]
   }
 
   canRedraw(): boolean {

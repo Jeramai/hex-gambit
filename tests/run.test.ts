@@ -59,6 +59,57 @@ describe('Run', () => {
     expect(events[0]?.type).toBe('move')
   })
 
+  it('deals a fresh hand at the next turn after the last card, without a redraw', () => {
+    const run = new Run(3)
+    run.board = run.board.filter((p) => p.side === 'player' || p.kind === 'king')
+    const [last, ...rest] = run.hand
+    run.drawPile = [...rest, ...run.drawPile]
+    run.hand = [must(last)]
+    run.deploy(must(last).id, must(run.deployCells()[0]))
+    expect(run.hand).toEqual([])
+    const events = run.endTurn()
+    expect(events).toContainEqual({ type: 'refill' })
+    expect(run.hand).toHaveLength(HAND_SIZE)
+    expect(run.redrawsLeft).toBe(2)
+  })
+
+  it('refills an empty hand only once per round', () => {
+    const run = new Run(3)
+    run.board = run.board.filter((p) => p.side === 'player' || p.kind === 'king')
+    run.drawPile = [...run.hand.slice(1), ...run.drawPile]
+    run.hand = run.hand.slice(0, 1)
+    run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
+    run.endTurn()
+    run.drawPile = [...run.hand.slice(1), ...run.drawPile]
+    run.hand = run.hand.slice(0, 1)
+    run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
+    expect(run.endTurn()).not.toContainEqual({ type: 'refill' })
+    expect(run.hand).toEqual([])
+    run.startRound()
+    expect(run.refilled).toBe(false)
+  })
+
+  it('keeps the hand empty when the pile is empty', () => {
+    const run = new Run(3)
+    run.board = run.board.filter((p) => p.side === 'player' || p.kind === 'king')
+    run.drawPile = []
+    run.hand = [must(run.hand[0])]
+    run.deploy(must(run.hand[0]).id, must(run.deployCells()[0]))
+    expect(run.endTurn()).not.toContainEqual({ type: 'refill' })
+    expect(run.hand).toEqual([])
+  })
+
+  it('does not refill when the enemy does not reply', () => {
+    const run = new Run(3)
+    run.enemyReplies = false
+    const card = must(run.hand[0])
+    run.hand = [card]
+    run.deploy(card.id, must(run.deployCells()[0]))
+    const move = must(run.legalMoves(card.id)[0])
+    expect(run.move(card.id, move.to)).not.toContainEqual({ type: 'refill' })
+    expect(run.hand).toEqual([])
+  })
+
   it('keeps a dropped piece waiting until the next turn', () => {
     const run = new Run(3)
     const card = must(run.hand[0])
