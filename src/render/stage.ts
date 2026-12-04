@@ -1,6 +1,19 @@
 import * as THREE from 'three'
 import { ROLE } from '../theme'
 import { tickTweens } from './animate'
+import {
+  boxOf,
+  clampView,
+  easeView,
+  type Frame,
+  focusView,
+  frustumOf,
+  fullView,
+  panView,
+  revealView,
+  type View,
+  zoomAround,
+} from './viewport'
 
 const VIEW_HEIGHT = 25
 
@@ -8,6 +21,14 @@ const LOOK_AT = new THREE.Vector3(0, 0, 2.2)
 const WIDE_HOME = new THREE.Vector3(0, 20, 18.6)
 // Phones have spare height but not width, so a steeper view makes cells taller.
 const TALL_HOME = new THREE.Vector3(0, 24, 14.2)
+const MAX_ZOOM = 2.4
+const PAN_SLACK = 2.6
+const SLACK_ZOOM = 1.35
+const EASE_RATE = 9
+const FOCUS_PAD = 1.1
+
+const closeTo = (a: View, b: View) =>
+  Math.abs(a.zoom - b.zoom) < 0.002 && Math.abs(a.cx - b.cx) < 0.01 && Math.abs(a.cy - b.cy) < 0.01
 
 export type Insets = { readonly top: number; readonly bottom: number; readonly side: number }
 
@@ -21,6 +42,11 @@ export class Stage {
   private last = performance.now()
   private fitPoints: readonly THREE.Vector3[] = []
   private insets: Insets | undefined
+  private readonly viewMatrix = new THREE.Matrix4()
+  private framing: Frame | undefined
+  private view: View | undefined
+  private goal: View | undefined
+  private manual = false
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true })
@@ -43,6 +69,52 @@ export class Stage {
     this.fitPoints = points
     this.insets = insets
     this.resize()
+  }
+
+  /** True when the board is framed for a phone and can zoom and pan. */
+  get zoomable(): boolean {
+    return this.framing !== undefined
+  }
+
+  get zoom(): number {
+    return this.goal?.zoom ?? 1
+  }
+
+  /** True after the player pans or pinches, until a focus or release. */
+  get held(): boolean {
+    return this.manual
+  }
+
+  release(): void {
+    this.manual = false
+  }
+
+  focus(points: readonly THREE.Vector3[], floor: number, cap: number): void {
+    if (!this.framing || points.length === 0) return
+    this.manual = false
+    this.goal = focusView(boxOf(this.toView(points), FOCUS_PAD), this.framing, floor, cap)
+  }
+
+  focusAll(): void {
+    this.manual = false
+    if (this.framing) this.goal = fullView(this.framing)
+  }
+
+  reveal(points: readonly THREE.Vector3[]): void {
+    if (!this.framing || !this.goal || points.length === 0) return
+    this.goal = revealView(this.goal, boxOf(this.toView(points), FOCUS_PAD), this.framing)
+  }
+
+  zoomAt(factor: number, x: number, y: number): void {
+    if (!this.framing || !this.view) return
+    this.manual = true
+    this.view = this.goal = zoomAround(this.view, factor, { x, y }, this.framing)
+  }
+
+  panBy(dx: number, dy: number): void {
+    if (!this.framing || !this.view) return
+    this.manual = true
+    this.view = this.goal = panView(this.view, dx, dy, this.framing)
   }
 
   kick(amount: number): void {
@@ -97,6 +169,8 @@ export class Stage {
     const h = Math.ceil(window.innerHeight / scale)
     this.renderer.setSize(w, h, false)
     if (!this.frameInsets()) {
+      this.framing = undefined
+      this.view = this.goal = undefined
       this.aim(WIDE_HOME)
       const aspect = w / h
       const height = aspect < 1 ? VIEW_HEIGHT / aspect / 1.15 : VIEW_HEIGHT
@@ -118,30 +192,47 @@ export class Stage {
     const room = { w: width - 2 * insets.side, h: height - insets.top - insets.bottom }
     if (room.w <= 0 || room.h <= 0) return false
     this.aim(TALL_HOME)
-    this.camera.updateMatrixWorld()
-    const view = this.fitPoints.map((p) => p.clone().applyMatrix4(this.camera.matrixWorldInverse))
-    const xs = view.map((p) => p.x)
-    const ys = view.map((p) => p.y)
-    const box = {
-      left: Math.min(...xs),
-      right: Math.max(...xs),
-      bottom: Math.min(...ys),
-      top: Math.max(...ys),
+    const board = boxOf(this.toView(this.fitPoints))
+    const area = { x: insets.side, y: insets.top, ...room }
+    const base = Math.min(area.w / (board.right - board.left), area.h / (board.top - board.bottom))
+    const framing: Frame = {
+      board,
+      room: area,
+      base,
+      maxZoom: MAX_ZOOM,
+      slack: PAN_SLACK,
+      slackZoom: SLACK_ZOOM,
     }
-    const scale = Math.min(room.w / (box.right - box.left), room.h / (box.top - box.bottom))
-    const cx = (box.left + box.right) / 2
-    const cy = (box.top + box.bottom) / 2
-    this.camera.left = cx - width / 2 / scale
-    this.camera.right = cx + width / 2 / scale
-    this.camera.top = cy + (insets.top + room.h / 2) / scale
-    this.camera.bottom = this.camera.top - height / scale
+    this.framing = framing
+    this.view = this.view ? clampView(this.view, framing) : fullView(framing)
+    this.goal = this.goal ? clampView(this.goal, framing) : this.view
+    this.applyView(this.view)
     return true
+  }
+
+  private applyView(view: View): void {
+    if (!this.framing) return
+    const f = frustumOf(view, this.framing, { w: window.innerWidth, h: window.innerHeight })
+    this.camera.left = f.left
+    this.camera.right = f.right
+    this.camera.top = f.top
+    this.camera.bottom = f.bottom
+    this.camera.updateProjectionMatrix()
+  }
+
+  private toView(points: readonly THREE.Vector3[]): { x: number; y: number }[] {
+    return points.map((p) => {
+      const v = p.clone().applyMatrix4(this.viewMatrix)
+      return { x: v.x, y: v.y }
+    })
   }
 
   private aim(home: THREE.Vector3): void {
     this.cameraHome = home
     this.camera.position.copy(home)
     this.camera.lookAt(LOOK_AT)
+    this.camera.updateMatrixWorld()
+    this.viewMatrix.copy(this.camera.matrixWorldInverse)
   }
 
   private frame(now: number): void {
@@ -149,6 +240,11 @@ export class Stage {
     this.last = now
     tickTweens(now)
     for (const hook of this.frameHooks) hook(dt, now)
+    if (this.view && this.goal && this.view !== this.goal) {
+      const next = easeView(this.view, this.goal, 1 - Math.exp(-dt * EASE_RATE))
+      this.view = closeTo(next, this.goal) ? this.goal : next
+      this.applyView(this.view)
+    }
     this.shake *= 0.86
     const jitter = this.shake > 0.01 ? this.shake : 0
     this.camera.position.set(

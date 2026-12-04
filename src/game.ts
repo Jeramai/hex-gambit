@@ -31,6 +31,7 @@ import { Coach } from './ui/coach'
 import { CapturesPanel } from './ui/captures'
 import { el, floatText } from './ui/dom'
 import { type DragSession, onDrag } from './ui/drag'
+import { onPinch } from './ui/pinch'
 import { DragAvatar } from './ui/dragAvatar'
 import { copyText } from './ui/copy'
 import { Menu, type MenuMode } from './ui/menu'
@@ -49,6 +50,11 @@ const PHONE = window.matchMedia('(max-width: 760px)')
 const FRAME_GAP = 8
 const TOUCH = window.matchMedia('(pointer: coarse)')
 const SNAP_REACH = 0.6
+const REST_ZOOM = 1.35
+const CLOSE_ZOOM = 1.8
+const PHONE_PIECES = 1.2
+const DOUBLE_TAP_MS = 320
+const DOUBLE_TAP_PX = 30
 
 const turnOf = (view: DuelView): Turn | undefined => {
   if (view.status !== 'playing') return undefined
@@ -94,6 +100,9 @@ export class Game {
   private readonly label = new PieceLabel()
   private tutorialStep: number | undefined
   private dragging = false
+  private framedFor: string | undefined
+  private lastTap: { at: number; x: number; y: number; zoom: number } | undefined
+  private readonly pinch: { readonly active: () => boolean }
   private duel: DuelLink | undefined
   private duelQueue: Promise<void> = Promise.resolve()
   private duelStatus: DuelStatus | undefined
@@ -148,7 +157,11 @@ export class Game {
     PHONE.addEventListener('change', reframe)
     canvas.addEventListener('pointermove', (e) => this.onPointerMove(e))
     canvas.addEventListener('click', (e) => this.onClick(e))
-    onDrag(canvas, (down) => this.dragPiece(down))
+    onDrag(canvas, (down) => this.dragPiece(down) ?? this.dragView(down))
+    this.pinch = onPinch(canvas, (p) => {
+      this.stage.zoomAt(p.factor, p.mid.x, p.mid.y)
+      this.stage.panBy(p.dx, p.dy)
+    })
     canvas.addEventListener('pointerleave', () => this.label.show(undefined, 0, 0))
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.onEscape()
@@ -264,6 +277,7 @@ export class Game {
   }
 
   private async enterStep(index: number): Promise<void> {
+    this.freeFrame()
     const step = TUTORIAL[index]
     if (!step) return this.finishTutorial()
     this.tutorialStep = index
@@ -369,6 +383,7 @@ export class Game {
   }
 
   private async enterRound(): Promise<void> {
+    this.freeFrame()
     const epoch = this.epoch
     saveRun(this.run)
     this.hud.clearTally()
@@ -418,7 +433,37 @@ export class Game {
             side: FRAME_GAP,
           }
         : undefined
+    this.pieces.boost(insets ? PHONE_PIECES : 1)
     this.stage.fit(this.board.bounds(), insets)
+  }
+
+  private dragView(down: PointerEvent): DragSession | undefined {
+    if (!this.stage.zoomable) return
+    let last = { x: down.clientX, y: down.clientY }
+    return {
+      move: (e) => {
+        if (!this.pinch.active()) this.stage.panBy(e.clientX - last.x, e.clientY - last.y)
+        last = { x: e.clientX, y: e.clientY }
+      },
+      end: () => {},
+    }
+  }
+
+  /** A second quick tap on an empty spot switches between the whole board and your side. */
+  private doubleTap(event: MouseEvent, at: Hex | undefined): boolean {
+    const tap = { at: event.timeStamp, x: event.clientX, y: event.clientY, zoom: this.stage.zoom }
+    const prev = this.lastTap
+    this.lastTap = tap
+    if (!this.stage.zoomable || !prev || (at && this.isActionable(at))) return false
+    const quick = tap.at - prev.at < DOUBLE_TAP_MS
+    if (!quick || Math.hypot(tap.x - prev.x, tap.y - prev.y) > DOUBLE_TAP_PX) return false
+    this.lastTap = undefined
+    if (prev.zoom > 1.05) this.stage.focusAll()
+    else {
+      this.freeFrame()
+      this.autoFrame()
+    }
+    return true
   }
 
   private hexAt(event: PointerEvent | MouseEvent, throughPieces = true): Hex | undefined {
@@ -453,9 +498,9 @@ export class Game {
   private dragCard(id: string): DragSession | undefined {
     const card = this.run.hand.find((c) => c.id === id)
     if (this.busy || this.run.phase !== 'round' || !card) return
+    this.dragging = true
     this.select({ type: 'card', id })
     this.pieces.carryNew(card.kind)
-    this.dragging = true
     const targets = this.run.deployCells()
     const follow = (e: PointerEvent): Hex | undefined => {
       const at = this.carryAt(e, targets)
@@ -494,9 +539,9 @@ export class Game {
       void this.pieces.shake(own.id)
       return
     }
+    this.dragging = true
     this.select({ type: 'piece', id: own.id })
     this.pieces.carryPiece(own.id)
-    this.dragging = true
     const targets = this.run.legalMoves(own.id).map((m) => m.to)
     const legal = (at: Hex | undefined) =>
       at !== undefined && this.run.legalMoves(own.id).some((m) => sameHex(m.to, at))
@@ -621,7 +666,9 @@ export class Game {
 
   private onClick(event: MouseEvent): void {
     if (this.busy || this.run.phase !== 'round') return
-    const at = this.snapTap(event, this.hexAt(event))
+    const hit = this.hexAt(event)
+    if (this.doubleTap(event, hit)) return
+    const at = this.snapTap(event, hit)
     if (!at) {
       this.select(undefined)
       return
@@ -740,7 +787,10 @@ export class Game {
           break
         case 'move': {
           const { move } = event
-          if (event.by === 'enemy') await wait(220)
+          if (event.by === 'enemy') {
+            this.stage.reveal([worldOf(move.piece.at), worldOf(move.to)])
+            await wait(220)
+          }
           sfx.move(event.by === 'enemy')
           await this.pieces.hop(move.piece.id, move.to, move.piece.kind === 'knight' ? 2.4 : 0.8)
           const spot = worldOf(move.to)
@@ -1139,7 +1189,33 @@ export class Game {
     )
   }
 
+  private freeFrame(): void {
+    this.framedFor = undefined
+    this.stage.release()
+  }
+
+  /** On phones, frames the selected piece and its moves, or your side of the board. */
+  private autoFrame(): void {
+    if (!this.stage.zoomable) return
+    const sel = this.selection
+    const key = sel ? `${sel.type}:${sel.id}` : 'rest'
+    if (key === this.framedFor) return
+    this.framedFor = key
+    if (this.dragging) return
+    const piece = sel?.type === 'piece' ? this.run.board.find((p) => p.id === sel.id) : undefined
+    if (piece) {
+      const reach = [piece.at, ...this.run.legalMoves(piece.id).map((m) => m.to)].map(worldOf)
+      if (this.stage.held) this.stage.reveal(reach)
+      else this.stage.focus(reach, REST_ZOOM, CLOSE_ZOOM)
+      return
+    }
+    if (this.stage.held) return
+    const mine = this.run.board.filter((p) => p.side === 'player').map((p) => p.at)
+    this.stage.focus([...mine, ...this.run.deployCells()].map(worldOf), REST_ZOOM, REST_ZOOM)
+  }
+
   private refresh(): void {
+    this.autoFrame()
     this.pieces.uncover(undefined, this.stage.camera)
     this.hoverKey = undefined
     this.board.setCursor(undefined, 0)

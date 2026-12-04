@@ -143,7 +143,14 @@ const FACING: Record<PieceKind, number> = {
   king: 0,
 }
 
-export const pieceScale = (kind: PieceKind): number => PIECE_SCALE * SIZE[kind]
+let boost = 1
+
+/** Phones draw pieces larger inside their cells. */
+export const setPieceBoost = (factor: number): void => {
+  boost = factor
+}
+
+export const pieceScale = (kind: PieceKind): number => PIECE_SCALE * SIZE[kind] * boost
 
 export const buildPiece = (kind: PieceKind, side: Side): THREE.Group => {
   const group = new THREE.Group()

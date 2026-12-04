@@ -5,7 +5,7 @@ import type { Piece, PieceKind } from '../rules/pieces'
 import { easeInOut, easeOutBack, tween } from './animate'
 import { worldOf } from './boardView'
 import { Carry } from './carry'
-import { buildPiece, pieceScale } from './pieceModels'
+import { buildPiece, pieceScale, setPieceBoost } from './pieceModels'
 
 type Entry = { piece: Piece; object: THREE.Group }
 
@@ -130,6 +130,12 @@ export class PieceLayer {
         size + 0.25 * Math.sin(Math.PI * k),
       )
     })
+  }
+
+  boost(factor: number): void {
+    setPieceBoost(factor)
+    for (const entry of this.entries.values())
+      entry.object.scale.setScalar(pieceScale(entry.piece.kind))
   }
 
   async hop(id: string, to: Hex, height: number): Promise<void> {
