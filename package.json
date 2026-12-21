@@ -12,8 +12,8 @@
     "duel:dev": "wrangler dev -c worker/wrangler.jsonc --port 8787",
     "duel:deploy": "wrangler deploy -c worker/wrangler.jsonc",
     "lint": "bun lint --max-warnings=0",
-    "format": "biome format --write .",
-    "format:check": "biome format .",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
     "check": "biome check .",
     "sim": "bun scripts/simulate.ts",
     "icons": "bun scripts/icons.ts"
