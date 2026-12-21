@@ -11,7 +11,7 @@
     "typecheck": "bun check --no-script && bun check --no-script -p worker && bun check --no-script -p scripts && bun check --no-script -p src/pwa",
     "duel:dev": "wrangler dev -c worker/wrangler.jsonc --port 8787",
     "duel:deploy": "wrangler deploy -c worker/wrangler.jsonc",
-    "lint": "biome lint .",
+    "lint": "bun lint --max-warnings=0",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "check": "biome check .",
