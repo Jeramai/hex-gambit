@@ -1,21 +1,19 @@
 {
   "name": "hex-gambit",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "type": "module",
-  "packageManager": "bun@1.5.0",
   "scripts": {
     "dev": "vite",
-    "build": "bun check --no-script && vite build",
+    "build": "bun check && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "bun check --no-script && bun check --no-script -p worker && bun check --no-script -p scripts && bun check --no-script -p src/pwa",
+    "typecheck": "bun check && bun check -p worker && bun check -p scripts && bun check -p src/pwa",
     "duel:dev": "wrangler dev -c worker/wrangler.jsonc --port 8787",
     "duel:deploy": "wrangler deploy -c worker/wrangler.jsonc",
-    "lint": "biome lint .",
-    "format": "biome format --write .",
-    "format:check": "biome format .",
-    "check": "biome check .",
+    "lint": "bun lint --max-warnings=0",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
     "sim": "bun scripts/simulate.ts",
     "icons": "bun scripts/icons.ts"
   },
@@ -25,7 +23,6 @@
     "three": "0.187.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
     "@cloudflare/workers-types": "5.20261201.1",
     "@types/bun": "1.4.5",
     "@types/three": "0.187.0",
@@ -33,5 +30,6 @@
     "vite": "8.4.1",
     "vitest": "5.1.2",
     "wrangler": "4.170.0"
-  }
+  },
+  "packageManager": "bun@1.5.0"
 }
