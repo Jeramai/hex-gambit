@@ -1112,10 +1112,10 @@ export class Game {
     this.turnBanner.show(turnOf(view))
     run.board = view.board
     run.hand = [...view.hand]
-    run.drawPile = Array.from(
-      { length: view.pile },
-      (_, i): Card => ({ id: `pile-${i}`, kind: 'pawn' }),
-    )
+    run.drawPile = Array.from({ length: view.pile }, (_, i): Card => ({
+      id: `pile-${i}`,
+      kind: 'pawn',
+    }))
     run.redrawsLeft = 0
     run.movesLeft = 99
     run.relics = []

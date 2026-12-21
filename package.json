@@ -1,9 +1,8 @@
 {
   "name": "hex-gambit",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "type": "module",
-  "packageManager": "bun@1.5.0",
   "scripts": {
     "dev": "vite",
     "build": "bun check --no-script && vite build",
@@ -33,5 +32,6 @@
     "vite": "8.4.1",
     "vitest": "5.1.2",
     "wrangler": "4.170.0"
-  }
+  },
+  "packageManager": "bun@1.5.0"
 }
